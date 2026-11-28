@@ -2,7 +2,7 @@
 
 Detect and convert external subtitle text encodings to UTF-8 for playback with [FlyleafLib](https://github.com/SuRGeoNix/Flyleaf).
 
-The plugin hooks into Flyleaf's external subtitle opening process, detects the subtitle's character encoding, and converts text to a UTF-8 subtitle file when needed. This helps with subtitles that are not already UTF-8 encoded.
+The plugin validates standalone subtitle files as UTF-8 and uses UTF.Unknown to detect legacy encodings. When conversion is needed, it saves a UTF-8 copy in the media's `Subs` folder, keeping the original subtitle format and leaving the source file in place. The saved name includes the language tag when one is available, for example `Movie.ell.utf8.ass`. Downloaded subtitles keep the download's filename stem and can be saved there even if they already use UTF-8.
 
 ## Install
 

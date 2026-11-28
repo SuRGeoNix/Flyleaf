@@ -480,6 +480,7 @@ public class PluginHandler
             if (res = plugin.DownloadSubtitles(extStream))
             {
                 extStream.Downloaded = true;
+                extStream.AddTag(true, typeof(IDownloadSubtitles).FullName);
                 return res;
             }
 

@@ -1,74 +1,37 @@
-﻿using FlyleafLib.MediaFramework.MediaStream;
-using FlyleafLib.MediaFramework.MediaPlaylist;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+using FlyleafLib.MediaFramework.MediaStream;
 
 namespace FlyleafLib.Plugins;
 
-public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
+public partial class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
 {
     public new int Priority { get; set; } = 3000;
 
+    static readonly HashSet<string> LanguageCodes = CultureInfo.GetCultures(CultureTypes.NeutralCultures)
+        .Where(culture => !string.IsNullOrEmpty(culture.Name))
+        .SelectMany(culture => new[] { culture.TwoLetterISOLanguageName, culture.ThreeLetterISOLanguageName })
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     public OpenSubtitlesResults Open(string url)
     {
-        foreach(var extStream in Selected.ExternalSubtitlesStreams)
-            if (extStream.Url == url)
-                return new(extStream);
+        url = FixFileUrl(url);
+        var existing = FindSubtitle(url);
+        if (existing != null)
+            return new(existing);
 
-        string      title;
-        bool        converted   = false;
-        Language    lang        = Language.Unknown;
-
-        if (File.Exists(url))
-        {
+        bool isLocal = File.Exists(url);
+        if (isLocal)
             Selected.FillMediaParts();
 
-            FileInfo fi = new(url);
-            title       = fi.Name;
-            
-            if (title.Contains(".utf8"))
-            {
-                converted = true;
+        string title = !isLocal && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            ? Path.GetFileName(uri.LocalPath) : Path.GetFileName(url);
+        if (string.IsNullOrWhiteSpace(title))
+            title = url;
 
-                if (!title.Contains($".{Language.Unknown.IdSubLanguage}.utf8"))
-                    foreach (var lang2 in Config.Subtitles.Languages)
-                        if (title.Contains($".{lang2.IdSubLanguage}.utf8", StringComparison.OrdinalIgnoreCase))
-                            { lang = lang2; break; }
-            }
-            else if (ExtensionsSubtitlesBitmap.Contains(GetUrlExtention(title)))
-                converted = true;
-        }
-        else
-        {
-            try
-            {
-                Uri uri = new(url);
-                title = Path.GetFileName(uri.LocalPath);
-                if (ExtensionsSubtitlesBitmap.Contains(GetUrlExtention(title)))
-                    converted = true;
-
-                if (title == null || title.Trim().Length == 0)
-                    title = url;
-
-            } catch
-            {
-                if (ExtensionsSubtitlesBitmap.Contains(GetUrlExtention(url)))
-                    converted = true;
-
-                title = url;
-            }
-        }
-        
-        ExternalSubtitlesStream newExtStream = new()
-        {
-            Url         = url,
-            Title       = title,
-            Downloaded  = true,
-            Converted   = converted,
-            Language    = lang
-        };
-
-        AddExternalStream(newExtStream);
-
-        return new(newExtStream);
+        return new(AddSubtitle(url, title, ReadSubtitleName(title, GetMediaStem()).Language));
     }
 
     public OpenSubtitlesResults Open(Stream iostream) => null;
@@ -77,69 +40,129 @@ public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
     {
         try
         {
-            string folder = Path.Combine(Playlist.FolderBase, Selected.Folder, "Subs");
-            if (!Directory.Exists(folder))
+            string mediaFolder = Path.Combine(Playlist.FolderBase, Selected.Folder);
+            string mediaStem = GetMediaStem();
+            if (!Directory.Exists(mediaFolder) || string.IsNullOrWhiteSpace(mediaStem))
                 return;
 
-            string[] filesCur1 = Directory.GetFiles(folder, $"*.srt"); // We consider Subs/ folder has only subs for this movie/series
-            string[] filesCur2 = Directory.GetFiles(folder, $"*.sub");
+            Selected.FillMediaParts();
+            string[] siblings = null;
+            SearchFolder(Path.Combine(mediaFolder, "Subs"), true);
+            SearchFolder(mediaFolder, false);
 
-            string[] filesCur = new string[filesCur1.Length + filesCur2.Length];
-
-            for (int i = 0; i < filesCur1.Length; i++)
-                filesCur[i] = filesCur1[i];
-
-            for (int i = 0; i < filesCur2.Length; i++)
-                filesCur[i + filesCur1.Length] = filesCur2[i];
-
-            if (filesCur.Length > 0)
-                Selected.FillMediaParts();
-
-            foreach(string file in filesCur)
+            void SearchFolder(string folder, bool inSubs)
             {
-                bool exists = false;
-                foreach(var extStream in Selected.ExternalSubtitlesStreams)
-                    if (extStream.Url == file)
-                        { exists = true; break; }
+                if (!Directory.Exists(folder))
+                    return;
 
-                if (exists)
-                    continue;
-
-                FileInfo fi = new(file);
-                string title = fi.Name;
-
-                // We might have same Subs/ folder for more than one episode/season then filename requires to have season/episode
-                var mp = GetMediaParts(title, true);
-                if (mp.Episode != Selected.Episode || (mp.Season != Selected.Season && Selected.Season > 0 && mp.Season > 0))
-                    continue;
-
-                bool converted = false;
-                Language lang = Language.Unknown;
-
-                if (ExtensionsSubtitlesBitmap.Contains(mp.Extension))
-                    converted = true;
-
-                else if (title.Contains(".utf8"))
+                foreach (string file in Directory.EnumerateFiles(folder))
                 {
-                    converted = true;
+                    string title = Path.GetFileName(file);
+                    if (!MediaExtensions.SubtitlesList.Contains(GetUrlExtention(title)) || FindSubtitle(file) != null)
+                        continue;
 
-                    if (!title.Contains($".{Language.Unknown.IdSubLanguage}.utf8"))
-                        foreach (var lang2 in Config.Subtitles.Languages)
-                            if (title.Contains($".{lang2.IdSubLanguage}.utf8", StringComparison.OrdinalIgnoreCase))
-                                { lang = lang2; break; }
+                    var name = ReadSubtitleName(title, mediaStem);
+                    if (!string.Equals(name.Stem, mediaStem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!inSubs)
+                            continue;
+
+                        siblings ??= Directory.EnumerateFiles(mediaFolder)
+                            .Where(path => MediaExtensions.VideoList.Contains(GetUrlExtention(Path.GetFileName(path))))
+                            .Select(Path.GetFileName)
+                            .ToArray();
+                        if (!MatchesLegacySubtitle(name.Stem, name.HasUtf8Suffix, mediaStem, siblings))
+                            continue;
+                    }
+
+                    Log.Debug($"Adding [{name.Language}] {file}");
+                    AddSubtitle(file, title, name.Language);
                 }
-
-                Log.Debug($"Adding [{lang}] {file}");
-
-                AddExternalStream(new ExternalSubtitlesStream()
-                {
-                    Url         = file,
-                    Title       = title,
-                    Converted   = converted,
-                    Downloaded  = true,
-                    Language    = lang
-                });
             }
-        } catch (Exception e) { Log.Error($"SearchLocalSubtitles failed ({e.Message})"); }
+        }
+        catch (Exception e) { Log.Error($"SearchLocalSubtitles failed ({e.Message})"); }
     }
+
+    bool MatchesLegacySubtitle(string stem, bool hasUtf8Suffix, string mediaStem, string[] siblings)
+    {
+        var subtitle = GetMediaParts(stem + ".srt");
+        if (subtitle.Episode != Selected.Episode || !MatchesIfKnown(subtitle.Season, Selected.Season))
+            return false;
+
+        var others = siblings.Where(file => !string.Equals(Path.GetFileNameWithoutExtension(file), mediaStem, StringComparison.OrdinalIgnoreCase));
+        if (MatchesMedia(subtitle, GetMediaParts(Selected.OriginalTitle)))
+            return !others.Any(file => MatchesMedia(subtitle, GetMediaParts(file)));
+
+        // Older versions used the subtitle's own name. Retain those copies when the
+        // directory contains a single video and the episode metadata agrees.
+        return hasUtf8Suffix && siblings.Length == 1 && !others.Any();
+    }
+
+    static bool MatchesMedia(MediaParts subtitle, MediaParts media) =>
+        !string.IsNullOrEmpty(subtitle.Title) && string.Equals(subtitle.Title, media.Title, StringComparison.OrdinalIgnoreCase) &&
+        subtitle.Episode == media.Episode && MatchesIfKnown(subtitle.Season, media.Season) &&
+        MatchesIfKnown(subtitle.Year, media.Year);
+
+    static bool MatchesIfKnown(int first, int second) => first == 0 || second == 0 || first == second;
+
+    string GetMediaStem() => GetValidFileName(Path.GetFileNameWithoutExtension(Selected.OriginalTitle));
+
+    static (string Stem, Language Language, bool HasUtf8Suffix) ReadSubtitleName(string title, string mediaStem)
+    {
+        string stem = Path.GetFileNameWithoutExtension(title);
+        bool hasUtf8Suffix = SavedUtf8Suffix().IsMatch(stem);
+        if (hasUtf8Suffix)
+            stem = SavedUtf8Suffix().Replace(stem, "");
+
+        // A title can itself end in a language code or a subtitle flag.
+        if (!hasUtf8Suffix && string.Equals(stem, mediaStem, StringComparison.OrdinalIgnoreCase))
+            return (stem, Language.Unknown, false);
+
+        string name = SubtitleFlags().Replace(stem, "");
+        int dot = name.LastIndexOf('.');
+        if (dot > 0)
+        {
+            string tag = name[(dot + 1)..].ToLowerInvariant();
+            if (tag == "und")
+                return (SubtitleFlags().Replace(name[..dot], ""), Language.Unknown, hasUtf8Suffix);
+
+            string code = tag.Split('-')[0];
+            if (Language.ISO639_2B_TO_2T.TryGetValue(code, out var canonical))
+                tag = canonical + tag[code.Length..];
+
+            if ((LanguageCodes.Contains(code) || canonical != null) && Language.Get(tag) is { Culture: not null } language)
+                return (SubtitleFlags().Replace(name[..dot], ""), language, hasUtf8Suffix);
+        }
+
+        return (name, Language.Unknown, hasUtf8Suffix);
+    }
+
+    ExternalSubtitlesStream FindSubtitle(string url)
+    {
+        var comparison = Uri.TryCreate(url, UriKind.Absolute, out var uri) && !uri.IsFile
+            ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return Selected.ExternalSubtitlesStreams.FirstOrDefault(stream => string.Equals(stream.Url, url, comparison));
+    }
+
+    ExternalSubtitlesStream AddSubtitle(string url, string title, Language language)
+    {
+        string extension = GetUrlExtention(title);
+        ExternalSubtitlesStream stream = new()
+        {
+            Url = url,
+            Title = title,
+            Converted = extension == "sup" ||
+                (extension == "sub" && (!File.Exists(url) || File.Exists(Path.ChangeExtension(url, ".idx")))),
+            Downloaded = true,
+            Language = language
+        };
+        AddExternalStream(stream);
+        return stream;
+    }
+
+    [GeneratedRegex(@"\.utf8(?: \([0-9]+\))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SavedUtf8Suffix();
+
+    [GeneratedRegex(@"(?:\.(?:forced|sdh|cc))+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SubtitleFlags();
 }

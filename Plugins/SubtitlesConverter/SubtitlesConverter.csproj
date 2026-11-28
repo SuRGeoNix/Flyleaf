@@ -1,10 +1,15 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Description>Detect and convert subtitle text encodings to UTF-8 for playback in FlyleafLib.</Description>
     <PackageTags>flyleaf flyleaflib plugin media subtitles charset encoding utf8 converter</PackageTags>
     <PackageReleaseNotes>first nuget release</PackageReleaseNotes>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="UTF.Unknown" Version="2.8.0" />
+  </ItemGroup>
 
   <ItemGroup Condition="'$(UseLocalFlyleaf)' == 'true'">
     <ProjectReference Include="..\..\FlyleafLib\FlyleafLib.csproj">
