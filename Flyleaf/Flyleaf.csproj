@@ -10,7 +10,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
-	<Version>1.0.4</Version>
+	<Version>1.0.5</Version>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -27,27 +27,10 @@
     <ProjectReference Include="..\FlyleafME\FlyleafME.csproj" />
     <PackageReference Include="FlyleafLib.Plugins.LibAss" Version="1.0.0" />
     <PackageReference Include="FlyleafLib.Plugins.OpenSubtitlesOrg" Version="1.3.0" />
-    <PackageReference Include="FlyleafLib.Plugins.SubtitlesConverter" Version="1.0.0" Condition="'$(UseLocalSubtitlesConverter)' != 'true'" />
+    <PackageReference Include="FlyleafLib.Plugins.SubtitlesConverter" Version="1.1.0" />
     <PackageReference Include="FlyleafLib.Plugins.YTDLP" Version="2.0.1" />
     <PackageReference Include="FlyleafLib.Plugins.BitSwarm" Version="1.3.0" />
   </ItemGroup>
-
-  <ItemGroup Condition="'$(UseLocalSubtitlesConverter)' == 'true'">
-    <ProjectReference Include="..\Plugins\SubtitlesConverter\SubtitlesConverter.csproj"
-                      ReferenceOutputAssembly="false" OutputItemType="_LocalSubtitlesConverter" />
-  </ItemGroup>
-
-  <Target Name="AddLocalSubtitlesConverter" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveProjectReferences"
-          Condition="'$(UseLocalSubtitlesConverter)' == 'true'">
-    <ItemGroup>
-      <Content Include="@(_LocalSubtitlesConverter)"
-               Link="Plugins\SubtitlesConverter\FlyleafLib.Plugins.SubtitlesConverter.dll"
-               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-      <Content Include="@(_LocalSubtitlesConverter->'%(RootDir)%(Directory)UtfUnknown.dll')"
-               Link="Plugins\SubtitlesConverter\UtfUnknown.dll"
-               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    </ItemGroup>
-  </Target>
 
   <ItemGroup>
     <Compile Update="Properties\Resources.Designer.cs">

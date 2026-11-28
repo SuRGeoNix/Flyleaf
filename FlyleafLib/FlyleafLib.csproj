@@ -8,7 +8,7 @@
 	<PackageIconUrl />
 	<RepositoryUrl></RepositoryUrl>
 	<Description>Media Player .NET Library for WinUI 3/WPF/WinForms (based on FFmpeg/DirectX)</Description>
-	<Version>3.12.4</Version>
+	<Version>3.12.5</Version>
 	<Authors>SuRGeoNix</Authors>
 	<Copyright>SuRGeoNix © 2026</Copyright>
 	<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,11 +17,13 @@
 	<IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReleaseNotes>
-		- Apply saved Flyleaf and D3D11 filter preferences in place, preserve synchronization settings, and reset omitted filters to neutral
-		- Add offscreen video frame extraction from resolved media inputs
-		- Support cancellable keyframe and accurate preview requests that return frozen WPF bitmaps
-		- Extract live HLS keyframe previews by matching media sequences across sliding playlist windows
-		- Publish HLS window duration changes and coalesce once-per-second playback time updates
+		- Add per-track subtitle renderer selection with a built-in Basic text renderer as the fallback
+		- Fix timing for adjacent and overlapping subtitle cues and clear stale cues when playback changes
+		- Render multi-region bitmap and plugin subtitles with playback-bar avoidance and HDR reference-white mapping
+		- Discover matching subtitle sidecars and saved copies by movie or episode, and recognize filename language tags independently of language preferences
+
+		[Breaking Changes]
+		- Remove Player.Subtitles.Parser. Custom parsers now implement ISubtitlesTextRenderSession and return it from an ISubtitlesRenderer plugin
 	</PackageReleaseNotes>
   </PropertyGroup>
 
