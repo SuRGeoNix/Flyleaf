@@ -296,11 +296,9 @@ unsafe partial class Player
             if (vFrame == null)
                 break;
 
-            var prevFrame = Renderer.Frames.RendererFrame;
-            if (Renderer.RenderPlay(vFrame, false))
+            if (Renderer.RenderPlay(vFrame, false, uncached: true))
             {
                 Renderer.PresentPlay();
-                prevFrame?.Dispose();
                 UpdateCurTime(vFrame.Timestamp, false);
             }
             else

@@ -15,7 +15,6 @@ public unsafe partial class Renderer
     const string HdrSubtitleShader = "subtitle-scRGB";
 
     readonly object lockSubtitleOverlay = new();
-    ID3D11BlendState hdrSubtitleBlend;
     ID3D11Buffer hdrSubtitleBuffer;
     float hdrSubtitleWhiteScale;
     SubtitlesFrame bitmapSubtitle;
@@ -31,7 +30,7 @@ public unsafe partial class Renderer
     sealed record SubtitleTexture(ID3D11ShaderResourceView View, int X, int Y, int Width, int Height, RectangleF Ink);
 
     /// <summary>The SDR reference white used for subtitles on the active HDR output, in nits.</summary>
-    public float? SubtitleWhiteNits => SwapChain.ActiveColorSpace == ColorSpaceType.RgbFullG10NoneP709 && hdrSubtitleBlend != null
+    public float? SubtitleWhiteNits => SwapChain.ActiveColorSpace == ColorSpaceType.RgbFullG10NoneP709 && hdrSubtitleBuffer != null
         ? (float.IsFinite(autoSDRPeakNits) && autoSDRPeakNits > 0 ? autoSDRPeakNits : 203.0f) : null;
 
     void SetupHdrSubtitles()
@@ -46,12 +45,6 @@ public unsafe partial class Renderer
             BindFlags = BindFlags.ConstantBuffer, Usage = ResourceUsage.Default, ByteWidth = (uint)sizeof(Vector4)
         });
         hdrSubtitleWhiteScale = 0;
-
-        // Subtitle RGB is straight alpha and the composition target is premultiplied.
-        var blend = blendDesc;
-        blend.RenderTarget[0].SourceBlendAlpha = Blend.One;
-        blend.RenderTarget[0].DestinationBlendAlpha = Blend.InverseSourceAlpha;
-        hdrSubtitleBlend = device.CreateBlendState(blend);
     }
 
     internal void SubsConfig(int width, int height)
@@ -152,9 +145,9 @@ public unsafe partial class Renderer
 
     void BindSubtitleOutput()
     {
+        context.OMSetBlendState(blendStateAlpha);
         if (SubtitleWhiteNits is not float whiteNits)
         {
-            context.OMSetBlendState(blendStateAlpha);
             context.PSSetShader(psShader["rgba"]);
             return;
         }
@@ -167,7 +160,6 @@ public unsafe partial class Renderer
         }
 
         context.PSSetConstantBuffer(SubtitleColorSlot, hdrSubtitleBuffer);
-        context.OMSetBlendState(hdrSubtitleBlend);
         context.PSSetShader(psShader[HdrSubtitleShader]);
     }
 

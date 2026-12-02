@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using FlyleafLib.Plugins;
@@ -19,14 +21,28 @@ public sealed class FlyleafSubtitleText : FrameworkElement
     public static readonly DependencyProperty VideoViewportProperty = DependencyProperty.Register(nameof(VideoViewport), typeof(Rect), typeof(FlyleafSubtitleText), new FrameworkPropertyMetadata(new Rect(0, 0, 1, 1), FrameworkPropertyMetadataOptions.AffectsRender, Invalidate));
     public Rect VideoViewport { get => (Rect)GetValue(VideoViewportProperty); set => SetValue(VideoViewportProperty, value); }
     static readonly FlyleafSubtitleOptions defaults = new();
+    static readonly Regex speakerPrefix = new(@"^([ \t]*)>>(?=[ \t]+\S)", RegexOptions.Multiline);
+    static readonly Regex captionAnnotation = new(@"(?<![\[［])(?:\[[^\[\]［］\r\n]+\]|［[^\[\]［］\r\n]+］)(?![\]］])");
     Geometry? geometry;
     Brush fill = Brushes.White;
     Pen? pen;
     Point origin;
     Rect clip, inkBounds;
     Rect playbackBarBounds = Rect.Empty;
+    bool isWebVtt;
 
     internal event Action? DisplayScaleChanged;
+
+    internal bool IsWebVtt
+    {
+        get => isWebVtt;
+        set
+        {
+            if (isWebVtt == value) return;
+            isWebVtt = value;
+            Reset();
+        }
+    }
 
     internal Rect PlaybackBarBounds
     {
@@ -101,10 +117,15 @@ public sealed class FlyleafSubtitleText : FrameworkElement
         if (area.IsEmpty || area.Width < 2 || area.Height < 2) return;
         double scale = SubtitlesRenderStyle.GetViewScale(ActualWidth);
         double stroke = o.OutlineThickness * scale, padding = Math.Max(8, stroke + 2);
-        var text = new FormattedText(Text, CultureInfo.CurrentUICulture, FlowDirection,
+        bool formatCaptions = IsWebVtt && o.FormatWebVttCaptions;
+        string displayText = formatCaptions ? speakerPrefix.Replace(Text, "$1–") : Text;
+        var text = new FormattedText(displayText, CultureInfo.CurrentUICulture, FlowDirection,
             new Typeface(new FontFamily(o.FontFamily), o.Italic ? FontStyles.Italic : FontStyles.Normal, o.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal),
             o.FontSize * scale, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip)
         { TextAlignment = TextAlignment.Center, MaxTextWidth = Math.Max(1, area.Width - 2 * padding), MaxTextHeight = Math.Max(1, area.Height - 2 * padding), Trimming = TextTrimming.CharacterEllipsis };
+        if (formatCaptions && !o.Italic)
+            ItalicizeCaptionAnnotations(text, displayText);
+
         geometry = text.BuildGeometry(new Point()); geometry.Freeze();
         fill = FlyleafTextValues.Brush(o.Color);
         pen = stroke > 0 ? new Pen(FlyleafTextValues.Brush(o.OutlineColor), stroke * 2) { LineJoin = PenLineJoin.Round } : null;
@@ -112,5 +133,28 @@ public sealed class FlyleafSubtitleText : FrameworkElement
         inkBounds = pen == null ? geometry.Bounds : geometry.GetRenderBounds(pen);
         clip = area;
         origin = new Point(area.Left + padding, Math.Max(area.Top + padding, area.Bottom - Math.Max(padding, o.BottomOffset * scale) - text.Height));
+    }
+
+    static void ItalicizeCaptionAnnotations(FormattedText text, ReadOnlySpan<char> displayText)
+    {
+        foreach (var annotation in captionAnnotation.EnumerateMatches(displayText))
+        {
+            var before = displayText[..annotation.Index];
+            var linePrefix = before[(before.LastIndexOfAny('\r', '\n') + 1)..].Trim();
+            var after = displayText[(annotation.Index + annotation.Length)..];
+            int lineEnd = after.IndexOfAny('\r', '\n');
+            var lineSuffix = (lineEnd < 0 ? after : after[..lineEnd]).Trim();
+            // A bracketed label before dialogue on the same line can be a speaker name.
+            if ((linePrefix.IsEmpty || linePrefix.SequenceEqual("–")) &&
+                !lineSuffix.IsEmpty && lineSuffix[0] is not ('[' or '［'))
+                continue;
+
+            foreach (var rune in displayText.Slice(annotation.Index + 1, annotation.Length - 2).EnumerateRunes())
+            {
+                if (!Rune.IsLetter(rune)) continue;
+                text.SetFontStyle(FontStyles.Italic, annotation.Index, annotation.Length);
+                break;
+            }
+        }
     }
 }

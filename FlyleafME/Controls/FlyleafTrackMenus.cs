@@ -10,7 +10,8 @@ internal static class FlyleafTrackMenus
     internal static void AddVideoTracks(ItemsControl menu, Player player, Func<bool> isCurrent, Action? opening = null)
     {
         var source = player.Playlist.Selected;
-        var embedded = player.Video.Streams;
+        var video = player.Video;
+        var embedded = video.Streams;
         if (embedded.Count == 0 && source is not { ExternalVideoStreams.Count: > 0 }) return;
         if (menu.HasItems) FlyleafMenuItems.Separator(menu);
 
@@ -19,16 +20,22 @@ internal static class FlyleafTrackMenus
             if (player.IsDisposed || !isCurrent() || !ReferenceEquals(source, player.Playlist.Selected)) return;
             opening?.Invoke(); open();
         });
+        var active = video.Stream;
         foreach (var stream in embedded)
-            Add(menu, VideoTrackLabel((stream.StreamIndex + 1).ToString(), stream.Height, stream.Codec, title: stream.Title),
-                player.Video.IsOpened && stream.Enabled, () => player.OpenAsync(stream));
+        {
+            var (width, height) = ReferenceEquals(stream, active)
+                ? FlyleafVideoResolution.GetSourceSize(video)
+                : (stream.Width, stream.Height);
+            Add(menu, VideoTrackLabel((stream.StreamIndex + 1).ToString(), width, height, stream.Codec, title: stream.Title),
+                video.IsOpened && stream.Enabled, () => player.OpenAsync(stream));
+        }
 
         if (source is not { ExternalVideoStreams.Count: > 0 }) return;
         var external = FlyleafMenuItems.Group(menu, "External");
         foreach (var stream in source.ExternalVideoStreams)
         {
-            var label = VideoTrackLabel($"Track {stream.Index + 1}", stream.Height, stream.Codec, protocol: stream.Protocol);
-            Add(external, label, player.Video.IsOpened && ReferenceEquals(source.ExternalVideoStream, stream),
+            var label = VideoTrackLabel($"Track {stream.Index + 1}", stream.Width, stream.Height, stream.Codec, protocol: stream.Protocol);
+            Add(external, label, video.IsOpened && ReferenceEquals(source.ExternalVideoStream, stream),
                 () => player.OpenAsync(stream));
         }
     }
@@ -79,8 +86,8 @@ internal static class FlyleafTrackMenus
                 player.Subtitles.IsOpened && ReferenceEquals(source.ExternalSubtitlesStream, stream), () => player.OpenAsync(stream));
     }
 
-    internal static string VideoTrackLabel(string index, long height, string? codec, string? title = null, string? protocol = null)
-        => string.Join(" · ", new[] { index, height > 0 ? $"{height}p" : null, protocol, codec, title }
+    internal static string VideoTrackLabel(string index, long width, long height, string? codec, string? title = null, string? protocol = null)
+        => string.Join(" · ", new[] { index, FlyleafVideoResolution.Format(width, height, includeDimensions: true), protocol, codec, title }
             .Where(part => !string.IsNullOrWhiteSpace(part)));
 
     internal static string TrackLabel(string? index, Language? language, string? title, string? codec)

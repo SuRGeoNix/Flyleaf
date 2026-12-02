@@ -158,7 +158,7 @@ public unsafe partial class Renderer
 
         return true;
     }
-    internal bool RenderPlay(VideoFrame frame, bool secondField)
+    internal bool RenderPlay(VideoFrame frame, bool secondField, bool uncached = false)
     {
         try
         {
@@ -174,8 +174,10 @@ public unsafe partial class Renderer
                         else
                             FLProcessRequests();
 
-                        Frames.SetRendererFrame(frame);
+                        Frames.SetRendererFrame(frame, uncached);
                     }
+                else if (uncached)
+                    frame.Dispose();
 
                 return true;
             }
@@ -187,10 +189,14 @@ public unsafe partial class Renderer
                     D3ProcessRequests();
 
                     if (VideoProcessor != VideoProcessors.D3D11)
-                        return RenderPlay(frame, secondField);
+                        return RenderPlay(frame, secondField, uncached);
 
                     if (!d3CanPresent)
+                    {
+                        if (uncached)
+                            frame.Dispose();
                         return true;
+                    }
 
                     D3Render(frame, secondField);
                 }
@@ -199,12 +205,12 @@ public unsafe partial class Renderer
                     FLProcessRequests();
 
                     if (VideoProcessor == VideoProcessors.D3D11)
-                        return RenderPlay(frame, secondField);
+                        return RenderPlay(frame, secondField, uncached);
 
                     FLRender(frame);
                 }
 
-                Frames.SetRendererFrame(frame);
+                Frames.SetRendererFrame(frame, uncached);
             }
 
             return true;
@@ -251,6 +257,13 @@ public unsafe partial class Renderer
             Log.Error($"[PresentPlay] Failed ({e.Message})");
             throw; // Force Playback Stop
         }
+    }
+
+    internal void FlushReleasedFramesWithoutPresentation()
+    {
+        lock (lockDevice)
+            if (!Disposed && !SwapChain.CanPresent)
+                context?.Flush();
     }
 
     public void ClearScreen(bool force = false, bool rendererFrame = true)

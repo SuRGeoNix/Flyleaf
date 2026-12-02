@@ -493,6 +493,7 @@ public unsafe partial class DecoderContext : PluginHandler
     }
     public void Stop()
     {
+        bool hadVideo = !VideoDecoder.Disposed;
         Interrupt = true;
 
         VideoDecoder.Dispose();
@@ -503,6 +504,10 @@ public unsafe partial class DecoderContext : PluginHandler
         SubtitlesDemuxer.Dispose();
         DataDemuxer.Dispose();
         VideoDemuxer.Dispose();
+
+        // A renderer without an active swap chain has no Present to retire released resources.
+        if (hadVideo && !shouldDispose)
+            VideoDecoder.Renderer?.FlushReleasedFramesWithoutPresentation();
 
         Interrupt = false;
     }

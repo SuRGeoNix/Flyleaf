@@ -119,13 +119,19 @@ public class VideoCache
     }
 
     public void SetRendererFrame(VideoFrame frame)
+        => SetRendererFrame(frame, uncached: false);
+
+    internal void SetRendererFrame(VideoFrame frame, bool uncached)
     {
         lock (this)
         {
+            if (RendererFrame == frame)
+                return;
+
             if (RendererFrame != null && disposeRenderFrame)
                 RendererFrame.Dispose();
 
-            disposeRenderFrame = false;
+            disposeRenderFrame = uncached;
             RendererFrame = frame;
         }
     }

@@ -97,8 +97,8 @@ public unsafe partial class Renderer
                 SourceBlend           = Blend.SourceAlpha,
                 DestinationBlend      = Blend.InverseSourceAlpha,
                 BlendOperation        = BlendOperation.Add,
-                SourceBlendAlpha      = Blend.Zero,
-                DestinationBlendAlpha = Blend.Zero,
+                SourceBlendAlpha      = Blend.One,
+                DestinationBlendAlpha = Blend.InverseSourceAlpha,
                 BlendOperationAlpha   = BlendOperation.Add,
                 RenderTargetWriteMask = ColorWriteEnable.All
             }
@@ -250,7 +250,7 @@ public unsafe partial class Renderer
         vsSimple        = device.CreateVertexShader(ShaderCompiler.VSSimpleBlob);
         rsStateHVFlip   = device.CreateRasterizerState(new(CullMode.None, FillMode.Solid));
         
-        // TBR: Currently Bitmap Subs only (possible ChildRenderer too - might separate them or create separate PS for it)
+        // Subtitle RGB has straight alpha and the swap chain is premultiplied.
         blendStateAlpha = device.CreateBlendState(blendDesc);
         psShader["rgba"]= ShaderCompiler.CompilePS(device, "rgba", "color = float4(Texture1.Sample(Sampler, input.Texture).rgba);");
         SetupHdrSubtitles();
@@ -571,8 +571,6 @@ public unsafe partial class Renderer
         vsSimple.       Dispose();
         rsStateHVFlip.  Dispose();
         blendStateAlpha.Dispose();
-        hdrSubtitleBlend?.Dispose();
-        hdrSubtitleBlend = null;
         hdrSubtitleBuffer?.Dispose();
         hdrSubtitleBuffer = null;
         iccSrv.         Dispose();

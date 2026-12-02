@@ -74,10 +74,21 @@ internal static class Program
             "Blank subtitle language metadata did not fall back to Unknown");
         Check(FlyleafTrackMenus.TrackLabel("1", Language.Get("ell"), null, "aac") == "1 · Greek · aac",
             "Audio labels are missing recognized languages");
-        Check(FlyleafTrackMenus.VideoTrackLabel("3", 1080, "h264", title: "Main") == "3 · 1080p · h264 · Main",
+        Check(FlyleafTrackMenus.VideoTrackLabel("3", 1920, 800, "h264", title: "Main") == "3 · FHD (1920 × 800) · h264 · Main",
             "Embedded video labels must start with the one-based track number");
-        Check(FlyleafTrackMenus.VideoTrackLabel("Track 2", 720, "h264", protocol: "hls") == "Track 2 · 720p · hls · h264",
+        Check(FlyleafTrackMenus.VideoTrackLabel("Track 2", 1280, 720, "h264", protocol: "hls") == "Track 2 · HD (1280 × 720) · hls · h264",
             "External video labels must keep the number, resolution and protocol in order");
+        Check(FlyleafTrackMenus.VideoTrackLabel("Track 3", 0, 720, "h264", protocol: "hls") == "Track 3 · hls · h264",
+            "Incomplete video dimensions must leave out the resolution");
+        foreach (var (width, height, label) in new (int, int, string?)[]
+        {
+            (720, 480, "SD"), (720, 576, "SD"), (1280, 720, "HD"), (1920, 1080, "FHD"),
+            (1920, 800, "FHD"), (1080, 1920, "FHD"), (2560, 1440, "QHD"),
+            (3840, 2160, "4K"), (3840, 1600, "4K"), (4096, 2160, "4K"), (7680, 4320, "8K"),
+            (3440, 1440, "3440 × 1440"), (1080, 1080, "1080 × 1080"),
+            (3840, 1080, "3840 × 1080"), (0, 720, null)
+        })
+            Check(FlyleafVideoResolution.Format(width, height) == label, $"Unexpected resolution label for {width} × {height}");
         CheckControlShortcuts();
         CheckManualDelayEntry();
         Check(FlyleafMediaInformation.Time(TimeSpan.FromMilliseconds(3723456).Ticks) == "01:02:03.456",

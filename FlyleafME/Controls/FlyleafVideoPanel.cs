@@ -398,9 +398,15 @@ public sealed class FlyleafVideoPanel : StackPanel
         enabled.IsEnabled = available;
         capture.IsEnabled = available && Context?.MediaElement != null;
         track.IsEnabled = available && (player!.Video.Streams.Count > 0 || player.Playlist.Selected?.ExternalVideoStreams.Count > 0);
-        trackCaption.Text = available && player!.Video.IsOpened ? $"{player.Video.Height}p · {player.Video.Codec}  ▾" : "Choose video track  ▾";
+        var video = available && player!.Video.IsOpened ? player.Video : null;
+        var (width, height) = video != null ? FlyleafVideoResolution.GetSourceSize(video) : default;
+        var resolution = FlyleafVideoResolution.Format(width, height) ?? "Video";
+        trackCaption.Text = video == null ? "Choose video track  ▾" :
+            string.IsNullOrWhiteSpace(video.Codec) ? $"{resolution}  ▾" : $"{resolution} · {video.Codec}  ▾";
         processor.IsEnabled = renderer != null;
-        details.Text = available && player!.Video.IsOpened ? $"{player.Video.Width} × {player.Video.Height} · {player.Video.FPS:0.###} fps" : "Open a video to choose its track.";
+        details.Text = video != null
+            ? $"{FlyleafVideoResolution.FormatDimensions(width, height) ?? "—"} · {video.FPS:0.###} fps"
+            : "Open a video to choose its track.";
         framing.IsEnabled = processing.IsEnabled = panorama.IsEnabled = renderer != null;
         cropFields.IsEnabled = available && player!.Video.IsOpened && renderer != null;
         panoFields.IsEnabled = renderer?.Pano360.Enabled == true;

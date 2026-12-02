@@ -134,8 +134,9 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
         Number("Outline", () => o.OutlineThickness, v => o.OutlineThickness = v);
         Number("Bottom offset", () => o.BottomOffset, v => o.BottomOffset = v);
         Toggle("Keep inside video", () => o.WithinVideo, v => o.WithinVideo = v);
+        Toggle("Format WebVTT captions", () => o.FormatWebVttCaptions, v => o.FormatWebVttCaptions = v);
         Children.Add(Text("Size, outline and offset scale with the playback area. Text subtitles only; bitmap subtitles keep their own appearance.", true));
-        var preview = new FlyleafSubtitleText { Text = "The quick brown fox\nSubtitle appearance preview", Options = o, Height = 125 };
+        var preview = new FlyleafSubtitleText { Text = ">> Did you hear that?\n[door closes]", Options = o, IsWebVtt = true, Height = 125 };
         Children.Add(new Border { Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 44, 53)), Child = preview, Margin = new Thickness(0, 10, 0, 8), ClipToBounds = true });
         if (ShowResetButton)
         {
@@ -155,6 +156,7 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
             var defaults = new FlyleafSubtitleOptions();
             o.FontFamily = defaults.FontFamily; o.FontSize = defaults.FontSize; o.Bold = defaults.Bold; o.Italic = defaults.Italic;
             o.Color = defaults.Color; o.OutlineColor = defaults.OutlineColor; o.OutlineThickness = defaults.OutlineThickness; o.BottomOffset = defaults.BottomOffset; o.WithinVideo = defaults.WithinVideo;
+            o.FormatWebVttCaptions = defaults.FormatWebVttCaptions;
         });
     }
 }

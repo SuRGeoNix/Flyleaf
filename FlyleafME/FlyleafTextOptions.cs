@@ -8,7 +8,7 @@ public sealed class FlyleafSubtitleOptions : NotifyPropertyChanged
 {
     string family = "Segoe UI", color = "#FFFFFFFF", outlineColor = "#FF000000";
     double size = 48, outline = 1, bottom = 48;
-    bool bold = true, italic, withinVideo = true;
+    bool bold = true, italic, withinVideo = true, formatWebVttCaptions = true;
     public string FontFamily { get => family; set { if (string.IsNullOrWhiteSpace(value) || value.Length > 256) throw new ArgumentException("Choose a font family."); Set(ref family, value.Trim()); } }
     /// <summary>Font size at a 1920-DIP-wide playback area; scales with the view.</summary>
     public double FontSize { get => size; set => Set(ref size, FlyleafTextValues.Number(value, 8, 160)); }
@@ -19,7 +19,8 @@ public sealed class FlyleafSubtitleOptions : NotifyPropertyChanged
     public double OutlineThickness { get => outline; set => Set(ref outline, FlyleafTextValues.Number(value, 0, 12)); }
     public double BottomOffset { get => bottom; set => Set(ref bottom, FlyleafTextValues.Number(value, 0, 500)); }
     public bool WithinVideo { get => withinVideo; set => Set(ref withinVideo, value); }
-    public FlyleafSubtitleOptions Clone() => new() { FontFamily = FontFamily, FontSize = FontSize, Bold = Bold, Italic = Italic, Color = Color, OutlineColor = OutlineColor, OutlineThickness = OutlineThickness, BottomOffset = BottomOffset, WithinVideo = WithinVideo };
+    public bool FormatWebVttCaptions { get => formatWebVttCaptions; set => Set(ref formatWebVttCaptions, value); }
+    public FlyleafSubtitleOptions Clone() => new() { FontFamily = FontFamily, FontSize = FontSize, Bold = Bold, Italic = Italic, Color = Color, OutlineColor = OutlineColor, OutlineThickness = OutlineThickness, BottomOffset = BottomOffset, WithinVideo = WithinVideo, FormatWebVttCaptions = FormatWebVttCaptions };
 }
 public sealed class FlyleafOSDOptions : NotifyPropertyChanged
 {

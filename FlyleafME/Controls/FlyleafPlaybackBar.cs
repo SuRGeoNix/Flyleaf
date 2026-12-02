@@ -10,7 +10,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 using FlyleafLib.MediaPlayer;
-using FlyleafLib.MediaFramework.MediaStream;
 
 namespace Flyleaf.Controls.WPF;
 
@@ -199,13 +198,11 @@ public class FlyleafPlaybackBar : Control, INotifyPropertyChanged
         {
             if (!HasVideo || Player == null)
                 return "";
-            var stream = Player.Video.Streams?.FirstOrDefault(s => s.StreamIndex == Player.Video.StreamIndex);
-            int height = stream is { Height: > 0 } ? (int)stream.Height : Player.Video.Height;
-            int width = stream is { Width: > 0 } ? (int)stream.Width : Player.Video.Width;
-            string resolution = height >= 4320 || (width >= 7000 && height >= 3000) ? "8K" :
-                height >= 2160 ? "4K" : height >= 1440 ? "1440p" : height >= 1080 ? "1080p" :
-                height >= 720 ? "720p" : height > 0 ? $"{height}p" : "Video";
-            string codec = Player.Video.Codec?.ToUpperInvariant() ?? "";
+            var video = Player.Video;
+            var stream = video.Stream;
+            var (width, height) = FlyleafVideoResolution.GetSourceSize(video);
+            string resolution = FlyleafVideoResolution.Format(width, height) ?? "Video";
+            string codec = video.Codec?.ToUpperInvariant() ?? "";
             string hdr = stream is { DoviProfile: > 0 }
                 ? $"DoVi {stream.DoviProfile}.{stream.DoviCompatibility}"
                 : stream?.HDRFormat.ToString() ?? "";
