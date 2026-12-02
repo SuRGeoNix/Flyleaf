@@ -192,12 +192,15 @@ public unsafe partial class DecoderContext : PluginHandler
     }
 
     public void Initialize()
+        => Initialize(reuseRenderer: true);
+
+    internal void Initialize(bool reuseRenderer)
     {
         VideoDecoder.Renderer?.ClearScreen();
         RequiresResync = false;
 
         OnInitializing();
-        Stop();
+        Stop(reuseRenderer);
         OnInitialized();
     }
     public void InitializeSwitch()
@@ -492,6 +495,9 @@ public unsafe partial class DecoderContext : PluginHandler
         }
     }
     public void Stop()
+        => Stop(reuseRenderer: true);
+
+    private void Stop(bool reuseRenderer)
     {
         bool hadVideo = !VideoDecoder.Disposed;
         Interrupt = true;
@@ -505,9 +511,8 @@ public unsafe partial class DecoderContext : PluginHandler
         DataDemuxer.Dispose();
         VideoDemuxer.Dispose();
 
-        // A renderer without an active swap chain has no Present to retire released resources.
-        if (hadVideo && !shouldDispose)
-            VideoDecoder.Renderer?.FlushReleasedFramesWithoutPresentation();
+        if (hadVideo && reuseRenderer && !shouldDispose)
+            VideoDecoder.Renderer?.FlushReleasedFrames();
 
         Interrupt = false;
     }

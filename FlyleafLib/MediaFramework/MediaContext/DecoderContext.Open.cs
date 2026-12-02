@@ -635,11 +635,13 @@ public partial class DecoderContext
     private StreamOpenedArgs Open(StreamBase stream, bool defaultAudio = false)
     {
         StreamOpenedArgs args = null;
+        bool replacedVideoDecoder = false;
 
         try
         {
+            var decoder = GetDecoderPtr(stream.Type);
             // Decoder actions precede demuxer locks, as in Seek().
-            lock (GetDecoderPtr(stream.Type).lockActions)
+            lock (decoder.lockActions)
             {
                 if (stream.Type == MediaType.Video && VideoStream != null)
                     VideoDecoder.Renderer?.ClearScreen();
@@ -684,12 +686,14 @@ public partial class DecoderContext
                 }
 
                 // Open Codec / Enable on demuxer
-                if (!EnableDecoding)
+                bool decode = EnableDecoding;
+                replacedVideoDecoder = decode && stream.Type == MediaType.Video && !decoder.Disposed;
+                if (!decode)
                 {
                     lock (stream.Demuxer.lockActions)
                         stream.Demuxer.EnableStream(stream);
                 }
-                else if (!GetDecoderPtr(stream.Type).Open(stream))
+                else if (!decoder.Open(stream))
                 {
                     return stream.Type == MediaType.Video
                     ? (args = new OpenVideoStreamCompletedArgs((VideoStream)stream, (VideoStream)oldStream,             $"Failed to open video stream #{stream.StreamIndex}"))
@@ -747,7 +751,13 @@ public partial class DecoderContext
         finally
         {
             if (stream.Type == MediaType.Video)
+            {
+                // Device reset can take decoder locks, so flush after leaving the decoder lock.
+                if (replacedVideoDecoder && !shouldDispose)
+                    VideoDecoder.Renderer?.FlushReleasedFrames();
+
                 OnOpenVideoStreamCompleted((OpenVideoStreamCompletedArgs)args);
+            }
             else if (stream.Type == MediaType.Audio)
                 OnOpenAudioStreamCompleted((OpenAudioStreamCompletedArgs)args);
             else if (stream.Type == MediaType.Subs)
@@ -1062,6 +1072,7 @@ public partial class DecoderContext
     }
     public void CloseVideo()
     {
+        bool hadVideo = !VideoDecoder.Disposed;
         ClosedVideoStream = new Tuple<ExternalVideoStream, int>(Playlist.Selected.ExternalVideoStream, VideoStream != null ? VideoStream.StreamIndex : -1);
 
         if (Playlist.Selected.ExternalVideoStream != null)
@@ -1072,6 +1083,8 @@ public partial class DecoderContext
 
         VideoDecoder.Dispose(true);
         VideoDecoder.Renderer?.ClearScreen();
+        if (hadVideo && !shouldDispose)
+            VideoDecoder.Renderer?.FlushReleasedFrames();
     }
     public void CloseSubtitles()
     {

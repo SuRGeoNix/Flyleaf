@@ -633,7 +633,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
                     if (isSwitch)
                         decoder.InitializeSwitch();
                     else
-                        decoder.Initialize();
+                        decoder.Initialize(reuseRenderer: status != Status.Stopped);
                 }
 
                 Reset();

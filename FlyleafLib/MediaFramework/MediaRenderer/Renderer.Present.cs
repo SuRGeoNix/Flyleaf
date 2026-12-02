@@ -259,10 +259,11 @@ public unsafe partial class Renderer
         }
     }
 
-    internal void FlushReleasedFramesWithoutPresentation()
+    internal void FlushReleasedFrames()
     {
         lock (lockDevice)
-            if (!Disposed && !SwapChain.CanPresent)
+            // Handle deferred releases without presentation and work around memory growth on Intel (#704).
+            if (!Disposed && (!SwapChain.CanPresent || GPUAdapter?.Vendor == GPUVendor.Intel))
                 context?.Flush();
     }
 
