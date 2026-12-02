@@ -36,6 +36,7 @@ Extend FlyleafLib with support for web media, torrents and subtitle services. Ea
 |---|---|---|
 | **YTDLP** | Play web media through yt-dlp, with optional browser cookie integration | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.YTDLP#releasenotes-body-tab) · [GitHub](https://github.com/SuRGeoNix/Flyleaf.Plugins.YTDLP) |
 | **BitSwarm** | Stream media directly from torrents without downloading them completely | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.BitSwarm#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/BitSwarm) · [BitSwarm](https://github.com/SuRGeoNix/BitSwarm) |
+| **LibAss** | Render styled SRT and ASS/SSA subtitles, including embedded tracks | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.LibAss#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/LibAss) |
 | **OpenSubtitlesOrg** | Search for and download subtitles online | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.OpenSubtitlesOrg#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/OpenSubtitlesOrg) |
 | **SubtitlesConverter** | Detect and convert subtitle encodings to UTF-8 | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.SubtitlesConverter#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/SubtitlesConverter) |
 
@@ -103,6 +104,7 @@ The core .NET media library for applications that need fast, flexible audio and 
 - *Enable / Disable*
 - *Add / Remove Delay <sub>(Short / Large Step)</sub>*
 - *Bitmap Subtitles support*
+- *Styled ASS/SSA and SRT rendering <sub>LibAss plugin</sub>*
 - *Advanced Character Detection and Convert to UTF-8 <sub>SubtitlesConverter plugin</sub>*
 - *Languages support <sub>System's default languages as priorities for subtitles streams</sub>*
 ### *UI Control (FlyleafHost)* <sub>*WPF / WinUI &amp; WinForms (Partially)*</sub>
@@ -166,5 +168,6 @@ Once downloaded, open `FlyleafLib.sln` in Visual Studio to build the library and
 
 * *For the Plugins*
   * ***[BitSwarm](https://github.com/SuRGeoNix/BitSwarm)***
+  * ***[libass](https://github.com/libass/libass)*** / ***[AssRender-Vapoursynth](https://github.com/AmusementClub/assrender)***
   * ***[OpenSubtitles.org](https://www.opensubtitles.org/)***
   * ***[YT-DLP](https://github.com/yt-dlp/yt-dlp)*** / ***[Flyleaf.Plugins.YTDLP](https://github.com/SuRGeoNix/Flyleaf.Plugins.YTDLP)***
