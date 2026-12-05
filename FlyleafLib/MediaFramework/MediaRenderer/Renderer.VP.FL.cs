@@ -130,6 +130,11 @@ public unsafe partial class Renderer
         public Vector4 ChromaField;
         public Vector4 PackScale;
         public Vector4 VideoBounds;
+        public Vector4 Scale;
+        public Vector4 ChromaViewBounds;
+        public Vector2 VideoTexel;
+        public int CubicUpscaling;
+        public int Padding;
 
         public PSBufferType()
         {
@@ -137,7 +142,9 @@ public unsafe partial class Renderer
             Contrast   = 1;
             Hue        = 0;
             Saturation = 1;
-            VideoBounds = new(0, 0, 1, 1);
+            VideoBounds= new(0, 0, 1, 1);
+            Scale      = Vector4.One;
+            Padding    = 0;
         }
     }
 
@@ -284,13 +291,72 @@ public unsafe partial class Renderer
 
     void FLSetViewport()
     {
+        FLConfigureScaling();
         SetViewport(ControlWidth, ControlHeight);
         context.RSSetViewport(Viewport);
+
+        var scale = FLGetScaling(Viewport);
+        var cubicUpscaling = FLCubicUpscaling;
+        if (psData.Scale != scale || psData.CubicUpscaling != cubicUpscaling)
+        {
+            psData.Scale = scale;
+            psData.CubicUpscaling = cubicUpscaling;
+            vpRequests |= VPRequestType.UpdatePS;
+        }
 
         // Update pano aspectRatio when viewport changes
         if (Pano360._enabled)
             vpRequests |= VPRequestType.UpdatePano;
     }
+
+    bool FLCanScaleChroma => (psCase is PSCase.HW or PSCase.YUVSemiPlanar or PSCase.YUVPlanar) &&
+        (scfg.PixelFormatDesc->log2_chroma_w, scfg.PixelFormatDesc->log2_chroma_h) is (1, 1) or (1, 0) or (0, 0);
+
+    Vector2 scalingSourceSize, scalingChromaSize;
+    bool scalingSwapAxes, scalingChromaDownscaleOnly;
+
+    int FLCubicUpscaling => scalingSourceSize.X > 0 && ucfg.UpscalingFilter == VideoUpscalingFilter.CatmullRom ? 1 : 0;
+
+    void FLConfigureScaling()
+    {
+        if (snapshot != null)
+            snapshot.Scale = null;
+
+        scalingSourceSize = scalingChromaSize = Vector2.Zero;
+        // TODO: Validate Dolby Vision area downscaling against a linear-light reference after reshaping.
+        // Start with Profiles 5 and 8. Verify base and enhancement layer alignment separately for FEL.
+        if (rotation % 90 != 0 || VideoProcessor != VideoProcessors.Flyleaf || Pano360._enabled || isDovi ||
+            splitFrameAlphaPosition != SplitFrameAlphaPosition.None ||
+            scfg.FieldOrder != VideoFrameFormat.Progressive || psCase == PSCase.YUVPacked)
+            return;
+
+        scalingSwapAxes = rotation is 90 or 270;
+        scalingSourceSize = new(VisibleWidth, VisibleHeight);
+        scalingChromaDownscaleOnly = false;
+        if (FLCanScaleChroma)
+        {
+            int shiftX = scfg.PixelFormatDesc->log2_chroma_w;
+            int shiftY = scfg.PixelFormatDesc->log2_chroma_h;
+            scalingChromaSize = scalingSourceSize / new Vector2(1u << shiftX, 1u << shiftY);
+            scalingChromaDownscaleOnly = shiftX == 0 && shiftY == 0;
+        }
+    }
+
+    Vector4 FLGetScaling(Viewport view)
+    {
+        if (scalingSourceSize.X <= 0 || view.Width <= 0 || view.Height <= 0)
+            return Vector4.One;
+
+        var output = scalingSwapAxes ? new Vector2(view.Height, view.Width) : new Vector2(view.Width, view.Height);
+        var full = scalingSourceSize / output;
+        var chroma = scalingChromaSize.X > 0 ? scalingChromaSize / output : Vector2.One;
+        if (scalingChromaDownscaleOnly)
+            chroma = Vector2.Max(chroma, Vector2.One);
+
+        // The area filter covers at most eight source texels per axis.
+        return Vector4.Min(new(full.X, full.Y, chroma.X, chroma.Y), new Vector4(8.0f));
+    }
+
     void FLSetRotationFlip()
     {
         SetRotation();
@@ -341,7 +407,8 @@ public unsafe partial class Renderer
         };
 
         var alphaPos = splitFrameAlphaPosition;
-        var halfTexel = new Vector2(0.5f / sourceWidth, 0.5f / sourceHeight);
+        psData.VideoTexel = new(1.0f / sourceWidth, 1.0f / sourceHeight);
+        var halfTexel = psData.VideoTexel * 0.5f;
 
         if (alphaPos != SplitFrameAlphaPosition.None)
         {
@@ -369,6 +436,18 @@ public unsafe partial class Renderer
         first += halfTexel;
         last -= halfTexel;
         psData.VideoBounds = new(first.X, first.Y, last.X, last.Y);
+
+        if (FLCanScaleChroma)
+        {
+            int shiftX = scfg.PixelFormatDesc->log2_chroma_w;
+            int shiftY = scfg.PixelFormatDesc->log2_chroma_h;
+            // Odd crop edges can cut through a chroma texel. Keep the samples that cover the visible luma.
+            var chromaFirst = (new Vector2(crop.Left >> shiftX, crop.Top >> shiftY) + new Vector2(0.5f)) * psData.ChromaTexel;
+            var chromaLast = (new Vector2(ChromaPlaneSize(sourceWidth - crop.Right, shiftX),
+                                          ChromaPlaneSize(sourceHeight - crop.Bottom, shiftY)) - new Vector2(0.5f)) * psData.ChromaTexel;
+            chromaLast = Vector2.Max(chromaFirst, chromaLast);
+            psData.ChromaViewBounds = new(chromaFirst.X, chromaFirst.Y, chromaLast.X, chromaLast.Y);
+        }
 
         SetVisibleSizeAndRatioHelper();
 
@@ -562,6 +641,24 @@ public unsafe partial class Renderer
             FLSetPano360(view.Width, view.Height);
 
         context.Draw(6, 0);
+    }
+
+    bool FLApplySnapshotScaling(Snapshot snapshot)
+    {
+        var scale = snapshot.Scale ??= FLGetScaling(snapshot.view);
+        // Standalone extractors can change the filter without a viewport request.
+        var cubicUpscaling = FLCubicUpscaling;
+        if (scale == psData.Scale && cubicUpscaling == psData.CubicUpscaling)
+            return false;
+
+        var snapshotData = psData;
+        snapshotData.Scale = scale;
+        snapshotData.CubicUpscaling = cubicUpscaling;
+        context.UpdateSubresource(snapshotData, psBuffer);
+        if (player == null)
+            psData = snapshotData;
+
+        return player != null;
     }
 
     void FLDispose()

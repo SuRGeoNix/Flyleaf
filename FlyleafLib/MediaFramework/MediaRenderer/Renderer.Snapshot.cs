@@ -67,6 +67,7 @@ public unsafe partial class Renderer
                 }
                 else
                 {
+                    bool restoreScaling = FLApplySnapshotScaling(snapshot);
                     try
                     {
                         FLRender(rFrame, surface?.RTV ?? snapshot.rtv, snapshot.view);
@@ -79,6 +80,8 @@ public unsafe partial class Renderer
                     }
                     finally
                     {
+                        if (restoreScaling)
+                            context.UpdateSubresource(psData, psBuffer);
                         context.RSSetViewport(Viewport);
                     }
                 }
@@ -156,7 +159,15 @@ public unsafe partial class Renderer
         if (VideoProcessor == VideoProcessors.D3D11)
             D3Render(frame.VPIV, snapshot.d3rtv, snapshot.txt, snapshot.rtv, snapshot.d3view);
         else
-            FLRender(frame, snapshot.rtv, snapshot.view);
+        {
+            bool restoreScaling = FLApplySnapshotScaling(snapshot);
+            try { FLRender(frame, snapshot.rtv, snapshot.view); }
+            finally
+            {
+                if (restoreScaling)
+                    context.UpdateSubresource(psData, psBuffer);
+            }
+        }
             
         context.CopyResource(snapshot.txtStage, snapshot.txt);
 
@@ -232,6 +243,7 @@ class Snapshot
     public ID3D11VideoProcessorOutputView  d3rtv;
     public Viewport                        view;
     public RawRect                         d3view;
+    public System.Numerics.Vector4?        Scale;
 
     public Snapshot(ID3D11Device device, ID3D11VideoDevice vd, ID3D11VideoProcessorEnumerator ve, uint width, uint height)
     {

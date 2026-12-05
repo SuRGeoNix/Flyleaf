@@ -60,6 +60,11 @@ public enum VideoProcessors
     Flyleaf,
     SwsScale
 }
+public enum VideoUpscalingFilter
+{
+    Bilinear,
+    CatmullRom
+}
 public enum SplitFrameAlphaPosition
 {
     None,

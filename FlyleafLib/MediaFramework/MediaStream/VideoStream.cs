@@ -473,13 +473,16 @@ public unsafe class VideoStream : StreamBase
         PixelFormatStr  = PixelFormat.ToString();
         PixelFormatDesc = av_pix_fmt_desc_get(PixelFormat);
         PixelComps      = PixelFormatDesc->comp;
-        ColorType       = PixelComps.Length == 1 ? ColorType.Gray : ((PixelFormatDesc->flags & PixFmtFlags.RGB) != 0 ? ColorType.RGB : ColorType.YUV);
+        int componentCount = PixelFormatDesc->nb_components;
+        var flags = PixelFormatDesc->flags;
+        ColorType       = flags.HasFlag(PixFmtFlags.RGB) ? ColorType.RGB :
+            componentCount == 1 && !flags.HasFlag(PixFmtFlags.Pal) ? ColorType.Gray : ColorType.YUV;
         PixelPlanes     = 0;
+        PixelComp0Depth = componentCount > 0 ? PixelComps[0].depth : 0;
         
-        if (PixelComps.Length > 0)
+        if (componentCount > 0)
         {
-            PixelComp0Depth = PixelComps[0].depth;
-            for (int i = 0; i < PixelComps.Length; i++)
+            for (int i = 0; i < componentCount; i++)
                 if (PixelComps[i].plane > PixelPlanes)
                     PixelPlanes = PixelComps[i].plane;
 

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Numerics;
 
 using Vortice.Direct3D;
@@ -42,8 +43,8 @@ public unsafe partial class Renderer
 
     static ReadOnlySpan<char> HWSAMPLE => @"
 color = float4(
-    Texture1.Sample(Sampler, videoUV).r,
-    SampleChroma(Texture2, input.Texture).rg,
+    SampleVideo(Texture1, input.Texture, videoUV).r,
+    SampleVideoChroma(Texture2, input.Texture).rg,
     1.0f);
 ";
     Texture2DDescription[]          txtDesc     = new Texture2DDescription[4];              // SW Textures (TODO: Array)
@@ -455,8 +456,8 @@ color = float4(outY, outUV, 1.0f);
                 case SplitFrameAlphaPosition.None:
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, videoUV).r,
-SampleChroma(Texture2, input.Texture)." + offsets + @",
+SampleVideo(Texture1, input.Texture, videoUV).r,
+SampleVideoChroma(Texture2, input.Texture)." + offsets + @",
 1.0);
 ", defines);
                     break;
@@ -508,9 +509,9 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
             txtDesc[1].Height   = txtDesc[2].Height = ChromaPlaneSize(scfg.txtHeight, scfg.PixelFormatDesc->log2_chroma_h);
 
             string shader = @"
-color.r = Texture1.Sample(Sampler, videoUV).r;
-color.g = SampleChroma(Texture2, input.Texture).r;
-color.b = SampleChroma(Texture3, input.Texture).r;
+color.r = SampleVideo(Texture1, input.Texture, videoUV).r;
+color.g = SampleVideoChroma(Texture2, input.Texture).r;
+color.b = SampleVideoChroma(Texture3, input.Texture).r;
 ";
             // TODO: eg. Gamma28 => color.r = pow(color.r, 2.8); and then it needs back after yuv->rgb with c = pow(c, 1.0 / 2.8);
 
@@ -519,7 +520,7 @@ color.b = SampleChroma(Texture3, input.Texture).r;
                 psId += "x";
 
                 shader += @"
-color.a = Texture4.Sample(Sampler, videoUV).r;
+color.a = SampleVideo(Texture4, input.Texture, videoUV).r;
 ";
             }
 
@@ -632,25 +633,23 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)");
                 txtDesc[0].Format = srvDesc[0].Format = Format.R8G8B8A8_UNorm; // B8G8R8X8_UNorm for 0[rgb]?
 
             string offsets = "";
-            for (int i = 0; i < scfg.PixelComps.Length; i++)
+            int componentCount = scfg.PixelFormatDesc->nb_components;
+            for (int i = 0; i < componentCount; i++)
                 offsets += pixelOffsets[(int) (scfg.PixelComps[i].offset / Math.Ceiling(scfg.PixelComp0Depth / 8.0))];
-
-            // TBR: [RGB0]32 has no alpha remove it
-            if (scfg.PixelFormatStr[0] == '0')
-                offsets = offsets[1..];
-            else if (scfg.PixelFormatStr[^1] == '0')
-                offsets = offsets[..^1];
 
             psId += offsets;
 
             string shader;
-            if (scfg.PixelComps.Length > 3 && offsets.Length > 3)
+            if (componentCount == 4)
+            {
+                var order = string.Join(", ", offsets.Select(component => "rgba".IndexOf(component)));
                 shader = @$"
-color = Texture1.Sample(Sampler, videoUV).{offsets};
+color = SampleRgba(input.Texture, videoUV, int4({order}), false);
 ";
+            }
             else
                 shader = @$"
-color = float4(Texture1.Sample(Sampler, videoUV).{offsets}, 1.0f);
+color = float4(SampleRgb(Texture1, input.Texture, videoUV).{offsets}, 1.0f);
 ";
             // TODO: Should transfer it to pixel shader
             if (scfg.ColorRange == ColorRange.Limited)
@@ -681,12 +680,12 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
             {
                 psId += "a";
                 shader = @"
-color = float4(Texture1.Sample(Sampler, videoUV).rgb, 1.0f);
+color = float4(SampleRgb(Texture1, input.Texture, videoUV).rgb, 1.0f);
 ";
             }
             else
                 shader = @"
-color = float4(Texture1.Sample(Sampler, videoUV).bgr, 1.0f);
+color = float4(SampleRgb(Texture1, input.Texture, videoUV).bgr, 1.0f);
 ";
             // TODO: Should transfer it to pixel shader
             if (scfg.ColorRange == ColorRange.Limited)
@@ -713,16 +712,16 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
             }
 
             string shader = @"
-color.g = Texture1.Sample(Sampler, videoUV).r;
-color.b = Texture2.Sample(Sampler, videoUV).r;
-color.r = Texture3.Sample(Sampler, videoUV).r;
+color.g = SampleRgb(Texture1, input.Texture, videoUV).r;
+color.b = SampleRgb(Texture2, input.Texture, videoUV).r;
+color.r = SampleRgb(Texture3, input.Texture, videoUV).r;
 ";
             if (scfg.PixelPlanes == 4)
             {
                 psId += "x";
 
-                shader += @"
-color.a = Texture4.Sample(Sampler, videoUV).r;
+                shader = @"
+color = SampleRgba(input.Texture, videoUV, int4(0, 1, 2, 3), true);
 ";
             }
 
@@ -777,6 +776,10 @@ color.a = 1.0f;
     }
     bool FLSWGrayConfig()
     {
+        if ((scfg.PixelFormatDesc->flags & (PixFmtFlags.Bitstream | PixFmtFlags.Float)) != 0 ||
+            scfg.PixelComp0Depth is < 8 or > 16)
+            return false;
+
         // Gray (Single Plane)
         psCase  = PSCase.Gray;
         psId   += ((int)psCase).ToString();
@@ -785,7 +788,7 @@ color.a = 1.0f;
         txtDesc[0].Height   = scfg.txtHeight;
 
         string shader = @"
-color = float4(Texture1.Sample(Sampler, videoUV).r, Texture1.Sample(Sampler, videoUV).r, Texture1.Sample(Sampler, videoUV).r, 1.0f);
+color = float4(SampleVideo(Texture1, input.Texture, videoUV).rrr, 1.0f);
 ";
         int maxBits = 8;
         if (scfg.PixelComp0Depth > 8)
