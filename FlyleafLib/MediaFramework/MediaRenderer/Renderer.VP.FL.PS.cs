@@ -1,4 +1,6 @@
-﻿using Vortice.Direct3D;
+using System.Numerics;
+
+using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
@@ -33,13 +35,15 @@ public unsafe partial class Renderer
     internal const string dPanoWrap         = "dPanoWrap";
     internal const string dPano360          = "dPano360";
     internal const string dICC              = "dICC";
+    internal const string dChromaFields     = "dChromaFields";
+    internal const string dOddPackedWidth   = "dOddPackedWidth";
 
     List<string> defines = [];
 
     static ReadOnlySpan<char> HWSAMPLE => @"
 color = float4(
-    Texture1.Sample(Sampler, input.Texture).r,
-    Texture2.Sample(Sampler, input.Texture).rg,
+    Texture1.Sample(Sampler, videoUV).r,
+    SampleChroma(Texture2, input.Texture).rg,
     1.0f);
 ";
     Texture2DDescription[]          txtDesc     = new Texture2DDescription[4];              // SW Textures (TODO: Array)
@@ -62,6 +66,13 @@ color = float4(
         psCase  = PSCase.None;
         psId    = "";
         defines = [];
+
+        if (scfg.FieldOrder != VideoFrameFormat.Progressive && scfg.ColorType == ColorType.YUV &&
+            scfg.PixelFormatDesc->log2_chroma_h != 0)
+        {
+            defines.Add(dChromaFields);
+            psId += "I";
+        }
 
         if (felShaderEnabled)
         {   // Release the previous EL surfaces when leaving the P7 shader.
@@ -244,36 +255,36 @@ color = float4(
                 psId += "l";
                 SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y)).r,
-Texture2.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y)).rg);" +
-SampleSplitFrameAlpha("input.Texture.x / 2", "input.Texture.y"), defines);
+Texture1.Sample(Sampler, float2(0.5 + (videoUV.x / 2), videoUV.y)).r,
+SampleSplitChroma(Texture2, float2(0.5 + (input.Texture.x / 2), input.Texture.y), float2(0.5, 0), float2(1, 1)).rg);" +
+SampleSplitFrameAlpha("videoUV.x / 2", "videoUV.y"), defines);
                 break;
 
                 case SplitFrameAlphaPosition.Right:
                 psId += "r";
                 SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y)).r,
-Texture2.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y)).rg);" +
-SampleSplitFrameAlpha("0.5 + (input.Texture.x / 2)", "input.Texture.y"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x / 2, videoUV.y)).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x / 2, input.Texture.y), float2(0, 0), float2(0.5, 1)).rg);" +
+SampleSplitFrameAlpha("0.5 + (videoUV.x / 2)", "videoUV.y"), defines);
                 break;
 
                 case SplitFrameAlphaPosition.Top:
                 psId += "t";
                 SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).r,
-Texture2.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).rg);" +
-SampleSplitFrameAlpha("input.Texture.x", "input.Texture.y / 2"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x, 0.5 + (videoUV.y / 2))).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x, 0.5 + (input.Texture.y / 2)), float2(0, 0.5), float2(1, 1)).rg);" +
+SampleSplitFrameAlpha("videoUV.x", "videoUV.y / 2"), defines);
                 break;
 
                 case SplitFrameAlphaPosition.Bottom:
                 psId += "b";
                 SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2)).r,
-Texture2.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2)).rg);" +
-SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x, videoUV.y / 2)).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x, input.Texture.y / 2), float2(0, 0), float2(1, 0.5)).rg);" +
+SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
                 break;
         }
 
@@ -320,33 +331,57 @@ SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)"), defines
             scfg.PixelFormat == AVPixelFormat.Yvyu422 ||
             scfg.PixelFormat == AVPixelFormat.Uyvy422 ))
         {
+            bool oddWidth   = (scfg.txtWidth & 1) != 0;
+            bool nativeYuy2 = VideoProcessor == VideoProcessors.D3D11 && scfg.PixelFormat == AVPixelFormat.Yuyv422;
+            if (nativeYuy2 && oddWidth)
+                return false; // Native DXGI YUY2 requires an even surface width.
+
             psCase  = PSCase.YUVPacked;
             psId   += ((int)psCase).ToString();
+            if (oddWidth)
+            {
+                defines.Add(dOddPackedWidth);
+                psId += "o";
+            }
 
-            psData.UVOffset = 1.0f / (scfg.txtWidth >> 1);
-            txtDesc[0].Width   = scfg.txtWidth;
-            txtDesc[0].Height  = scfg.txtHeight;
+            // The shader reads one four-component texel per pair of luma samples.
+            uint pairs = ChromaPlaneSize(scfg.txtWidth, 1);
+            psData.UVOffset     = 1.0f / pairs;
+            txtDesc[0].Width    = nativeYuy2 ? scfg.txtWidth : pairs;
+            txtDesc[0].Height   = scfg.txtHeight;
 
             if (scfg.PixelComp0Depth > 8)
             {
                 psId += "x";
-                txtDesc[0].Format   = Format.Y210;
-                srvDesc[0].Format   = Format.R16G16B16A16_UNorm;
+                txtDesc[0].Format = srvDesc[0].Format = Format.R16G16B16A16_UNorm;
             }
             else
             {
-                txtDesc[0].Format   = Format.YUY2;
+                txtDesc[0].Format   = nativeYuy2 ? Format.YUY2 : Format.R8G8B8A8_UNorm;
                 srvDesc[0].Format   = Format.R8G8B8A8_UNorm;
             }
 
             string header = @"
-float  posx = input.Texture.x - (Config.uvOffset * 0.25);
+float  texX = input.Texture.x;
+float  lumaX = videoUV.x;
+#if defined(dOddPackedWidth)
+texX *= Config.chromaScale.x;
+lumaX *= Config.chromaScale.x;
+#endif
+float  halfLumaTexel = Config.uvOffset * 0.25;
+#if defined(dOddPackedWidth)
+lumaX = clamp(lumaX, halfLumaTexel, Config.chromaScale.x - halfLumaTexel);
+#endif
+float  posx = lumaX - halfLumaTexel;
 float  fx = frac(posx / Config.uvOffset);
 float  pos1 = posx + ((0.5 - fx) * Config.uvOffset);
 float  pos2 = posx + ((1.5 - fx) * Config.uvOffset);
 
-float4 c1 = Texture1.Sample(Sampler, float2(pos1, input.Texture.y));
-float4 c2 = Texture1.Sample(Sampler, float2(pos2, input.Texture.y));
+float4 c1 = Texture1.Sample(Sampler, float2(pos1, videoUV.y));
+float4 c2 = Texture1.Sample(Sampler, float2(pos2, videoUV.y));
+float4 sitedChroma = lerp(c1, c2, fx);
+if (Config.chromaOffset.x != 0.0)
+    sitedChroma = Texture1.Sample(Sampler, float2(texX + halfLumaTexel + Config.chromaOffset.x, videoUV.y));
 ";
             if (scfg.PixelFormat == AVPixelFormat.Yuyv422 ||
                 scfg.PixelFormat == AVPixelFormat.Y210le)
@@ -356,7 +391,7 @@ float4 c2 = Texture1.Sample(Sampler, float2(pos2, input.Texture.y));
                 SetPS(header + @"
 float  leftY    = lerp(c1.r, c1.b, fx * 2);
 float  rightY   = lerp(c1.b, c2.r, fx * 2 - 1);
-float2 outUV    = lerp(c1.ga, c2.ga, fx);
+float2 outUV    = sitedChroma.ga;
 float  outY     = lerp(leftY, rightY, step(0.5, fx));
 color = float4(outY, outUV, 1.0f);
 ", defines);
@@ -368,7 +403,7 @@ color = float4(outY, outUV, 1.0f);
                 SetPS(header + @"
 float  leftY    = lerp(c1.r, c1.b, fx * 2);
 float  rightY   = lerp(c1.b, c2.r, fx * 2 - 1);
-float2 outUV    = lerp(c1.ag, c2.ag, fx);
+float2 outUV    = sitedChroma.ag;
 float  outY     = lerp(leftY, rightY, step(0.5, fx));
 color = float4(outY, outUV, 1.0f);
 ", defines);
@@ -380,7 +415,7 @@ color = float4(outY, outUV, 1.0f);
                 SetPS(header + @"
 float  leftY    = lerp(c1.g, c1.a, fx * 2);
 float  rightY   = lerp(c1.a, c2.g, fx * 2 - 1);
-float2 outUV    = lerp(c1.rb, c2.rb, fx);
+float2 outUV    = sitedChroma.rb;
 float  outY     = lerp(leftY, rightY, step(0.5, fx));
 color = float4(outY, outUV, 1.0f);
 ", defines);
@@ -396,8 +431,8 @@ color = float4(outY, outUV, 1.0f);
 
             txtDesc[0].Width    = scfg.txtWidth;
             txtDesc[0].Height   = scfg.txtHeight;
-            txtDesc[1].Width    = scfg.txtWidth  >> scfg.PixelFormatDesc->log2_chroma_w;
-            txtDesc[1].Height   = scfg.txtHeight >> scfg.PixelFormatDesc->log2_chroma_h;
+            txtDesc[1].Width    = ChromaPlaneSize(scfg.txtWidth, scfg.PixelFormatDesc->log2_chroma_w);
+            txtDesc[1].Height   = ChromaPlaneSize(scfg.txtHeight, scfg.PixelFormatDesc->log2_chroma_h);
 
             string offsets = scfg.PixelComps[1].offset > scfg.PixelComps[2].offset ? "gr" : "rg";
             psId += offsets;
@@ -420,8 +455,8 @@ color = float4(outY, outUV, 1.0f);
                 case SplitFrameAlphaPosition.None:
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, input.Texture).r,
-Texture2.Sample(Sampler, input.Texture)." + offsets + @",
+Texture1.Sample(Sampler, videoUV).r,
+SampleChroma(Texture2, input.Texture)." + offsets + @",
 1.0);
 ", defines);
                     break;
@@ -429,33 +464,33 @@ Texture2.Sample(Sampler, input.Texture)." + offsets + @",
                     psId += "l";
                     SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y)).r,
-Texture2.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y))." + offsets +
-SampleSplitFrameAlpha("input.Texture.x / 2", "input.Texture.y"), defines);
+Texture1.Sample(Sampler, float2(0.5 + (videoUV.x / 2), videoUV.y)).r,
+SampleSplitChroma(Texture2, float2(0.5 + (input.Texture.x / 2), input.Texture.y), float2(0.5, 0), float2(1, 1))." + offsets +
+SampleSplitFrameAlpha("videoUV.x / 2", "videoUV.y"), defines);
                     break;
                 case SplitFrameAlphaPosition.Right:
                     psId += "r";
                     SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y)).r,
-Texture2.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y))." + offsets +
-SampleSplitFrameAlpha("0.5 + (input.Texture.x / 2)", "input.Texture.y"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x / 2, videoUV.y)).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x / 2, input.Texture.y), float2(0, 0), float2(0.5, 1))." + offsets +
+SampleSplitFrameAlpha("0.5 + (videoUV.x / 2)", "videoUV.y"), defines);
                     break;
                 case SplitFrameAlphaPosition.Top:
                     psId += "t";
                     SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).r,
-Texture2.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2)))." + offsets +
-SampleSplitFrameAlpha("input.Texture.x", "input.Texture.y / 2"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x, 0.5 + (videoUV.y / 2))).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x, 0.5 + (input.Texture.y / 2)), float2(0, 0.5), float2(1, 1))." + offsets +
+SampleSplitFrameAlpha("videoUV.x", "videoUV.y / 2"), defines);
                     break;
                 case SplitFrameAlphaPosition.Bottom:
                     psId += "b";
                     SetPS(@"
 color.rgb = float3(
-Texture1.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2)).r,
-Texture2.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2))." + offsets +
-SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)"), defines);
+Texture1.Sample(Sampler, float2(videoUV.x, videoUV.y / 2)).r,
+SampleSplitChroma(Texture2, float2(input.Texture.x, input.Texture.y / 2), float2(0, 0), float2(1, 0.5))." + offsets +
+SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
                     break;
             }
 
@@ -469,13 +504,13 @@ SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)"), defines
 
             txtDesc[0].Width    = txtDesc[3].Width = scfg.txtWidth;
             txtDesc[0].Height   = txtDesc[3].Height= scfg.txtHeight;
-            txtDesc[1].Width    = txtDesc[2].Width = scfg.txtWidth  >> scfg.PixelFormatDesc->log2_chroma_w;
-            txtDesc[1].Height   = txtDesc[2].Height= scfg.txtHeight >> scfg.PixelFormatDesc->log2_chroma_h;
+            txtDesc[1].Width    = txtDesc[2].Width = ChromaPlaneSize(scfg.txtWidth, scfg.PixelFormatDesc->log2_chroma_w);
+            txtDesc[1].Height   = txtDesc[2].Height = ChromaPlaneSize(scfg.txtHeight, scfg.PixelFormatDesc->log2_chroma_h);
 
             string shader = @"
-color.r = Texture1.Sample(Sampler, input.Texture).r;
-color.g = Texture2.Sample(Sampler, input.Texture).r;
-color.b = Texture3.Sample(Sampler, input.Texture).r;
+color.r = Texture1.Sample(Sampler, videoUV).r;
+color.g = SampleChroma(Texture2, input.Texture).r;
+color.b = SampleChroma(Texture3, input.Texture).r;
 ";
             // TODO: eg. Gamma28 => color.r = pow(color.r, 2.8); and then it needs back after yuv->rgb with c = pow(c, 1.0 / 2.8);
 
@@ -484,7 +519,7 @@ color.b = Texture3.Sample(Sampler, input.Texture).r;
                 psId += "x";
 
                 shader += @"
-color.a = Texture4.Sample(Sampler, input.Texture).r;
+color.a = Texture4.Sample(Sampler, videoUV).r;
 ";
             }
 
@@ -522,40 +557,40 @@ color.a = 1.0f;
                         psId += "l";
                         shader = @"
 float2 uv = float2(0.5 + (input.Texture.x / 2), input.Texture.y);
-color.r = Texture1.Sample(Sampler, uv).r;
-color.g = Texture2.Sample(Sampler, uv).r;
-color.b = Texture3.Sample(Sampler, uv).r;" +
-SampleSplitFrameAlpha("input.Texture.x / 2", "input.Texture.y");
+color.r = Texture1.Sample(Sampler, float2(0.5 + (videoUV.x / 2), videoUV.y)).r;
+color.g = SampleSplitChroma(Texture2, uv, float2(0.5, 0), float2(1, 1)).r;
+color.b = SampleSplitChroma(Texture3, uv, float2(0.5, 0), float2(1, 1)).r;" +
+SampleSplitFrameAlpha("videoUV.x / 2", "videoUV.y");
 
                         break;
                     case SplitFrameAlphaPosition.Right:
                         psId += "r";
                         shader = @"
 float2 uv = float2(input.Texture.x / 2, input.Texture.y);
-color.r = Texture1.Sample(Sampler, uv).r;
-color.g = Texture2.Sample(Sampler, uv).r;
-color.b = Texture3.Sample(Sampler, uv).r;" +
-SampleSplitFrameAlpha("0.5 + (input.Texture.x / 2)", "input.Texture.y");
+color.r = Texture1.Sample(Sampler, float2(videoUV.x / 2, videoUV.y)).r;
+color.g = SampleSplitChroma(Texture2, uv, float2(0, 0), float2(0.5, 1)).r;
+color.b = SampleSplitChroma(Texture3, uv, float2(0, 0), float2(0.5, 1)).r;" +
+SampleSplitFrameAlpha("0.5 + (videoUV.x / 2)", "videoUV.y");
 
                         break;
                     case SplitFrameAlphaPosition.Top:
                         psId += "t";
                         shader = @"
 float2 uv = float2(input.Texture.x, 0.5 + (input.Texture.y / 2));
-color.r = Texture1.Sample(Sampler, uv).r;
-color.g = Texture2.Sample(Sampler, uv).r;
-color.b = Texture3.Sample(Sampler, uv).r;" +
-SampleSplitFrameAlpha("input.Texture.x", "input.Texture.y / 2");
+color.r = Texture1.Sample(Sampler, float2(videoUV.x, 0.5 + (videoUV.y / 2))).r;
+color.g = SampleSplitChroma(Texture2, uv, float2(0, 0.5), float2(1, 1)).r;
+color.b = SampleSplitChroma(Texture3, uv, float2(0, 0.5), float2(1, 1)).r;" +
+SampleSplitFrameAlpha("videoUV.x", "videoUV.y / 2");
 
                         break;
                     case SplitFrameAlphaPosition.Bottom:
                         psId += "b";
                         shader = @"
 float2 uv = float2(input.Texture.x, input.Texture.y / 2);
-color.r = Texture1.Sample(Sampler, uv).r;
-color.g = Texture2.Sample(Sampler, uv).r;
-color.b = Texture3.Sample(Sampler, uv).r;" +
-SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)");
+color.r = Texture1.Sample(Sampler, float2(videoUV.x, videoUV.y / 2)).r;
+color.g = SampleSplitChroma(Texture2, uv, float2(0, 0), float2(1, 0.5)).r;
+color.b = SampleSplitChroma(Texture3, uv, float2(0, 0), float2(1, 0.5)).r;" +
+SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)");
 
                         break;
                 }
@@ -611,11 +646,11 @@ SampleSplitFrameAlpha("input.Texture.x", "0.5 + (input.Texture.y / 2)");
             string shader;
             if (scfg.PixelComps.Length > 3 && offsets.Length > 3)
                 shader = @$"
-color = Texture1.Sample(Sampler, input.Texture).{offsets};
+color = Texture1.Sample(Sampler, videoUV).{offsets};
 ";
             else
                 shader = @$"
-color = float4(Texture1.Sample(Sampler, input.Texture).{offsets}, 1.0f);
+color = float4(Texture1.Sample(Sampler, videoUV).{offsets}, 1.0f);
 ";
             // TODO: Should transfer it to pixel shader
             if (scfg.ColorRange == ColorRange.Limited)
@@ -646,12 +681,12 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
             {
                 psId += "a";
                 shader = @"
-color = float4(Texture1.Sample(Sampler, input.Texture).rgb, 1.0f);
+color = float4(Texture1.Sample(Sampler, videoUV).rgb, 1.0f);
 ";
             }
             else
                 shader = @"
-color = float4(Texture1.Sample(Sampler, input.Texture).bgr, 1.0f);
+color = float4(Texture1.Sample(Sampler, videoUV).bgr, 1.0f);
 ";
             // TODO: Should transfer it to pixel shader
             if (scfg.ColorRange == ColorRange.Limited)
@@ -678,16 +713,16 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
             }
 
             string shader = @"
-color.g = Texture1.Sample(Sampler, input.Texture).r;
-color.b = Texture2.Sample(Sampler, input.Texture).r;
-color.r = Texture3.Sample(Sampler, input.Texture).r;
+color.g = Texture1.Sample(Sampler, videoUV).r;
+color.b = Texture2.Sample(Sampler, videoUV).r;
+color.r = Texture3.Sample(Sampler, videoUV).r;
 ";
             if (scfg.PixelPlanes == 4)
             {
                 psId += "x";
 
                 shader += @"
-color.a = Texture4.Sample(Sampler, input.Texture).r;
+color.a = Texture4.Sample(Sampler, videoUV).r;
 ";
             }
 
@@ -750,7 +785,7 @@ color.a = 1.0f;
         txtDesc[0].Height   = scfg.txtHeight;
 
         string shader = @"
-color = float4(Texture1.Sample(Sampler, input.Texture).r, Texture1.Sample(Sampler, input.Texture).r, Texture1.Sample(Sampler, input.Texture).r, 1.0f);
+color = float4(Texture1.Sample(Sampler, videoUV).r, Texture1.Sample(Sampler, videoUV).r, Texture1.Sample(Sampler, videoUV).r, 1.0f);
 ";
         int maxBits = 8;
         if (scfg.PixelComp0Depth > 8)
@@ -791,6 +826,59 @@ color.a = YUVToRGBLimited(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, f
 color.a = YUVToRGBFull(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, float2(0.5, 0.5))).r;
 #endif
 ";
+
+    void FLConfigureChromaSiting(PSCase layout, ref PSBufferType data)
+    {
+        data.ChromaOffset = Vector2.Zero;
+        data.ChromaScale = data.ChromaMax = data.ChromaTexel = Vector2.One;
+        data.ChromaMin = Vector2.Zero;
+        data.ChromaField = Vector4.Zero;
+        int x = 128, y = 128;
+        bool known = av_chroma_location_enum_to_pos(&x, &y, scfg.ChromaLocation) == 0;
+
+        if (layout == PSCase.YUVPacked)
+        {
+            // Map the visible luma width into the full packed pairs, including the padded pair for odd widths.
+            float packedWidth = 2.0f * txtDesc[0].Width;
+            data.ChromaScale.X = scfg.txtWidth / packedWidth;
+            if (known)
+                data.ChromaOffset.X = -x / (256.0f * packedWidth);
+            return;
+        }
+
+        if (layout is not (PSCase.HW or PSCase.YUVSemiPlanar or PSCase.YUVPlanar))
+            return;
+
+        int shiftX = scfg.PixelFormatDesc->log2_chroma_w;
+        int shiftY = scfg.PixelFormatDesc->log2_chroma_h;
+        uint stepX = 1u << shiftX, stepY = 1u << shiftY;
+        uint chromaWidth = ChromaPlaneSize(scfg.txtWidth, shiftX);
+        uint chromaHeight = ChromaPlaneSize(scfg.txtHeight, shiftY);
+        var texel = new Vector2(1.0f / chromaWidth, 1.0f / chromaHeight);
+        var extent = new Vector2(stepX * (float)chromaWidth, stepY * (float)chromaHeight);
+        var scale = new Vector2(scfg.txtWidth, scfg.txtHeight) / extent;
+        var offset = new Vector2(known ? (stepX - 1) * (128 - x) / 256.0f : 0,
+                                 known && scfg.FieldOrder == VideoFrameFormat.Progressive ? (stepY - 1) * (128 - y) / 256.0f : 0) / extent;
+        var source = scfg.Crop;
+        var first = new Vector2(source.Left / stepX, source.Top / stepY);
+        var last = new Vector2(ChromaPlaneSize(scfg.txtWidth - source.Right, shiftX),
+                               ChromaPlaneSize(scfg.txtHeight - source.Bottom, shiftY));
+
+        if (scfg.VFlip)
+        {
+            offset.Y = 1 - scale.Y - offset.Y;
+            (first.Y, last.Y) = (chromaHeight - last.Y, chromaHeight - first.Y);
+        }
+
+        data.ChromaScale = scale;
+        data.ChromaOffset = offset;
+        data.ChromaTexel = texel;
+        data.ChromaMin = (first + new Vector2(0.5f)) * texel;
+        data.ChromaMax = Vector2.Max(data.ChromaMin, (last - new Vector2(0.5f)) * texel);
+        data.ChromaField = new(scfg.txtHeight, stepY, (stepY - 1) * (known ? y / 256.0f : 0.5f), scfg.VFlip ? 1 : 0);
+    }
+
+    static uint ChromaPlaneSize(uint lumaSize, int shift) => (lumaSize + ((1u << shift) - 1)) >> shift;
 
     VideoFrame FLHWFillPlanes(ref AVFrame* frame)
     {

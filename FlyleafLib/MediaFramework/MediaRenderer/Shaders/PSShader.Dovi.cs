@@ -5,7 +5,7 @@ internal static partial class ShaderCompiler
     static ReadOnlySpan<byte> PS_DOVI => @"
 cbuffer DoviConfig : register(b2)
 {
-	float4 Dovi[201];
+	float4 Dovi[203];
 };
 
 #define DOVI_SAMPLE_SCALE       Dovi[0].x
@@ -307,10 +307,11 @@ inline float3 DoviComposeFEL(float3 reshaped, float2 uv)
     if (DOVI_FEL_ACTIVE == 0.0)
         return reshaped;
 
-    float2 elUV = saturate(uv * DOVI_EL_UV_SCALE);
+    float2 elUV = uv * DOVI_EL_UV_SCALE + Dovi[201].xy;
+    float2 elChromaUV = clamp(elUV + Dovi[201].zw, Dovi[202].xy, Dovi[202].zw);
     float3 el = float3(
         Texture3.SampleLevel(Sampler, elUV, 0).r,
-        Texture4.SampleLevel(Sampler, elUV, 0).rg);
+        Texture4.SampleLevel(Sampler, elChromaUV, 0).rg);
     float3 rr = round(el * DOVI_EL_CODE_SCALE);
 
     float3 residual;
@@ -375,7 +376,7 @@ inline float DoviDetailSourceLuma(float2 uv)
 {
     uv = saturate(uv);
     float3 yuv = float3(Texture1.SampleLevel(Sampler, uv, 0).r,
-                        Texture2.SampleLevel(Sampler, uv, 0).rg);
+                        SampleChroma(Texture2, uv).rg);
     float3 doviRgb = DoviDecodeYCC(yuv, uv);
     return max(Luma2020(DoviTo2020(PQToLinear(doviRgb, 10000.0))), 0.0);
 }

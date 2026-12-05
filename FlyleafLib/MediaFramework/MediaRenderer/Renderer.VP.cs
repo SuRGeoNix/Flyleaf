@@ -90,7 +90,7 @@ public unsafe partial class Renderer
     int             sideXPixels, sideYPixels;
     internal double curRatio, keepRatio, fillRatio;
 
-    bool            canFL, canD3;
+    bool            canFL;
     int             pendingVPRequests;
     VPRequestType   vpRequests; // Render-thread work, including requests added by the current pass
 
@@ -137,18 +137,13 @@ public unsafe partial class Renderer
          * - Slow Performance (CPU/RAM)
          */
 
-        canD3 = vp != null && (VideoDecoder.HWAccelerated ||
-            (!scfg.VFlip && scfg.PixelComp0Depth == 8));
-        
         canFL = VideoDecoder.HWAccelerated ||
-            (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) && (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
+            (!scfg.MixedPlaneStrides && !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) &&
+             (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
 
         // 360 Panoramic mode requires Flyleaf VP (custom pixel shader)
         if (Pano360._enabled)
             return canFL ? VideoProcessors.Flyleaf : VideoProcessors.SwsScale;
-
-        if (PreferredVideoProcessor == VideoProcessors.D3D11    && canD3)
-            return VideoProcessors.D3D11;
 
         if (PreferredVideoProcessor == VideoProcessors.Flyleaf  && canFL)
             return VideoProcessors.Flyleaf;
@@ -156,8 +151,12 @@ public unsafe partial class Renderer
         if (PreferredVideoProcessor == VideoProcessors.SwsScale) // always support?
             return VideoProcessors.SwsScale;
 
-        // Auto Selection | TBR: (Maybe AutoD3D11, AutoFlyleaf or user selection with callback?)
+        bool canD3 = vp != null && (VideoDecoder.HWAccelerated ||
+            (!scfg.VFlip && !scfg.MixedPlaneStrides && scfg.PixelComp0Depth == 8)) && D3SupportsChromaLocation();
+        if (PreferredVideoProcessor == VideoProcessors.D3D11 && canD3)
+            return VideoProcessors.D3D11;
 
+        // Auto Selection | TBR: (Maybe AutoD3D11, AutoFlyleaf or user selection with callback?)
         var fieldType = DeInterlace == DeInterlace.Auto ? scfg.FieldOrder : (VideoFrameFormat)DeInterlace;
 
         bool requiresFL =
@@ -259,10 +258,7 @@ public unsafe partial class Renderer
         if (mFrame.AVFrame != null) // HW Frame
         {
             if (VideoProcessor == VideoProcessors.D3D11)
-            {
-                vpivd.Texture2D.ArraySlice = (uint)mFrame.AVFrame->data[1];
-                mFrame.VPIV = vd.CreateVideoProcessorInputView(ffTexture, ve, vpivd);
-            }
+                D3BindHardwareInput(mFrame);
             else if (VideoProcessor == VideoProcessors.Flyleaf)
             {
                 srvDesc[0].Texture2DArray.FirstArraySlice = srvDesc[1].Texture2DArray.FirstArraySlice = (uint)mFrame.AVFrame->data[1];
@@ -314,12 +310,8 @@ public unsafe partial class Renderer
                 if (oldVP == VideoProcessors.D3D11)
                 {
                     SwapChain.VPOV?.Dispose();
-
-                    if (psCase == PSCase.SWD3) // prev
-                    {
-                        context.VSSetShader(vsMain);
-                        psIdPrev = "f^"; // force SetPS
-                    }
+                    context.VSSetShader(vsMain);
+                    psIdPrev = null;
 
                     if (FieldType != VideoFrameFormat.Progressive)
                     {
@@ -332,6 +324,7 @@ public unsafe partial class Renderer
             }
 
             FLSwsConfig(frame);
+            FLConfigureChromaSiting(psCase, ref psData);
         }
 
         if (player != null)

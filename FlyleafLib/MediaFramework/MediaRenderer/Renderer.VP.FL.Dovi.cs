@@ -12,7 +12,7 @@ public unsafe partial class Renderer
     bool? doviIsCM4;
     float doviL1TargetMin, doviL1TargetPeak;
 
-    const int doviVectors             = 201; // Reconstruction, L2, FEL, L8, L5
+    const int doviVectors             = 203; // Reconstruction, L2, FEL, L8, L5
     const int doviTrimInfo            = 187;
     const int doviTrimPrimary         = 188;
     const int doviTrimSecondary       = 189;
@@ -24,7 +24,9 @@ public unsafe partial class Renderer
     const int doviL8Saturation0       = 197;
     const int doviL8Saturation1Hue0   = 198;
     const int doviL8Hue1              = 199;
-    const int doviL5Bounds           = 200;
+    const int doviL5Bounds            = 200;
+    const int doviFelSampling         = 201;
+    const int doviFelChromaBounds     = 202;
     const int doviComponentVectors    = 59;
     const int doviComponentBase       = 10;
     const int doviMmrVectors          = 48;
@@ -43,6 +45,8 @@ public unsafe partial class Renderer
     // Dovi[194..196]: L8 info and primary trims
     // Dovi[197..199]: L8 secondary saturation and hue trims
     // Dovi[200]     : L5 active rectangle, normalized texture coordinates
+    // Dovi[201]     : EL layer offset X/Y, EL chroma offset X/Y
+    // Dovi[202]     : EL chroma clamp rectangle
     static BufferDescription doviDesc = new()
     {
         Usage          = ResourceUsage.Default,
@@ -106,6 +110,26 @@ public unsafe partial class Renderer
     Vector4 doviAppliedFELInfo;
     Vector4 doviAppliedL5Bounds;
     Vector4 felInfo;
+    Vector4 felSampling, felChromaBounds;
+
+    void FLConfigureFELChroma(AVCodecContext* codec)
+    {
+        var desc = ffTextureDescFEL;
+        if (desc.Width == 0 || desc.Height == 0)
+            return;
+
+        int x, y;
+        bool known = av_chroma_location_enum_to_pos(&x, &y, codec->chroma_sample_location) == 0;
+        float shiftX = known ? (128 - x) / 256.0f : 0;
+        float shiftY = known ? (128 - y) / 256.0f : 0;
+
+        // A half-width EL is horizontally co-sited with the BL luma grid.
+        float layerX = codec->width * 2 == VideoDecoder.CodecCtx->width ? 0.25f / desc.Width : 0;
+        felSampling = new(layerX, 0, shiftX / desc.Width, shiftY / desc.Height);
+        felChromaBounds = new(1.0f / desc.Width, 1.0f / desc.Height,
+            (2 * ChromaPlaneSize((uint)codec->width, 1) - 1.0f) / desc.Width,
+            (2 * ChromaPlaneSize((uint)codec->height, 1) - 1.0f) / desc.Height);
+    }
 
     // FFmpeg reattaches fresh side data every frame; compare actual metadata.
     bool                    doviSourceCached;
@@ -924,7 +948,11 @@ public unsafe partial class Renderer
                 if (data.L8 != l8)
                     DoviWriteL8(ref buffer, l8);
                 if (felReady)
+                {
                     DoviSet(ref buffer, doviFelInfo, activeFEL);
+                    DoviSet(ref buffer, doviFelSampling, felSampling);
+                    DoviSet(ref buffer, doviFelChromaBounds, felChromaBounds);
+                }
 
                 context.UpdateSubresource(buffer, doviBuffer);
                 doviAppliedData    = data;

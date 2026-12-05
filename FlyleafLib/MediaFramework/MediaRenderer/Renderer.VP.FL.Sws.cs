@@ -1,4 +1,5 @@
-﻿using Vortice.Direct3D;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
 using Vortice.DXGI;
 
 using FlyleafLib.MediaFramework.MediaFrame;
@@ -12,6 +13,7 @@ public unsafe partial class Renderer
     uint            swsWidth;
     uint            swsHeight;
     CropRect        swsCrop;
+    bool            swsFields;
 
     bool SwsConfig(AVFrame* frame)
     {   // Sws Color Convert (no scalling)
@@ -61,7 +63,7 @@ public unsafe partial class Renderer
             return false;
         }
 
-        swsCtx = sws_getContext(width, height, format, width, height, AVPixelFormat.RGBA, SwsFlags.None, null, null, null);
+        swsCtx = SwsCreateContext(width, height, format);
         
         if (swsCtx == null)
         {
@@ -121,7 +123,7 @@ public unsafe partial class Renderer
         psId += "rgb";
 
         if (splitFrameAlphaPosition == SplitFrameAlphaPosition.None || scfg.ColorType != ColorType.YUV || scfg.PixelPlanes > 3)
-            SetPS(@"color = Texture1.Sample(Sampler, input.Texture);", defines);
+            SetPS(@"color = Texture1.Sample(Sampler, videoUV);", defines);
         else
         {   // Split Frame Alpha: Ensure we have YUV (w/o Alpha) | SwsScale will do the YUVtoRGB for embedded alpha
             switch (splitFrameAlphaPosition)
@@ -130,38 +132,72 @@ public unsafe partial class Renderer
                     psId += "l";
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y)).rgb,
-Texture1.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y)).r);
+Texture1.Sample(Sampler, float2(0.5 + (videoUV.x / 2), videoUV.y)).rgb,
+Texture1.Sample(Sampler, float2(videoUV.x / 2, videoUV.y)).r);
 ", defines);
                     break;
                 case SplitFrameAlphaPosition.Right:
                     psId += "r";
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, float2(input.Texture.x / 2, input.Texture.y)).rgb,
-Texture1.Sample(Sampler, float2(0.5 + (input.Texture.x / 2), input.Texture.y)).r);
+Texture1.Sample(Sampler, float2(videoUV.x / 2, videoUV.y)).rgb,
+Texture1.Sample(Sampler, float2(0.5 + (videoUV.x / 2), videoUV.y)).r);
 ", defines);
                     break;
                 case SplitFrameAlphaPosition.Top:
                     psId += "t";
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).rgb,
-Texture1.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2)).r);
+Texture1.Sample(Sampler, float2(videoUV.x, 0.5 + (videoUV.y / 2))).rgb,
+Texture1.Sample(Sampler, float2(videoUV.x, videoUV.y / 2)).r);
 ", defines);
                     break;
                 case SplitFrameAlphaPosition.Bottom:
                     psId += "b";
                     SetPS(@"
 color = float4(
-Texture1.Sample(Sampler, float2(input.Texture.x, input.Texture.y / 2)).rgb,
-Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).r);
+Texture1.Sample(Sampler, float2(videoUV.x, videoUV.y / 2)).rgb,
+Texture1.Sample(Sampler, float2(videoUV.x, 0.5 + (videoUV.y / 2))).r);
 ", defines);
                     break;
             }
         }
         
         return true;
+    }
+
+    SwsContext* SwsCreateContext(int width, int height, AVPixelFormat format)
+    {
+        swsFields = false;
+        var desc = av_pix_fmt_desc_get(format);
+        int x, y;
+        if (scfg.ColorType != ColorType.YUV || desc == null ||
+            (desc->log2_chroma_w == 0 && desc->log2_chroma_h == 0) ||
+            av_chroma_location_enum_to_pos(&x, &y, scfg.ChromaLocation) < 0)
+            return sws_getContext(width, height, format, width, height, AVPixelFormat.RGBA, SwsFlags.None, null, null, null);
+
+        var scaler = sws_alloc_context();
+        if (scaler == null)
+            return null;
+
+        // Field conversion needs a complete set of chroma rows in each field.
+        swsFields = scfg.FieldOrder != VideoFrameFormat.Progressive && desc->log2_chroma_h != 0 &&
+            height % (2 << desc->log2_chroma_h) == 0;
+        scaler->src_w = scaler->dst_w = width;
+        scaler->src_h = scaler->dst_h = swsFields ? height / 2 : height;
+        scaler->src_format = (int)format;
+        scaler->dst_format = (int)AVPixelFormat.RGBA;
+        scaler->flags = (uint)(SwsFlags.Bilinear | SwsFlags.FullChrHInt);
+        if (desc->log2_chroma_w != 0)
+            scaler->src_h_chr_pos = x;
+        if (desc->log2_chroma_h != 0 && (swsFields || scfg.FieldOrder == VideoFrameFormat.Progressive))
+            scaler->src_v_chr_pos = y;
+
+        if (sws_init_context(scaler, null, null) >= 0)
+            return scaler;
+
+        sws_freeContext(scaler);
+        return null;
     }
 
     VideoFrame SwsHWFillPlanes(ref AVFrame* hwframe)
@@ -202,7 +238,7 @@ Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).r
     }
     VideoFrame SwsFillPlanesHelper(VideoFrame mFrame, AVFrame* frame)
     {
-        int ret = sws_scale(swsCtx,
+        int ret = swsFields ? SwsConvertFields(frame) : sws_scale(swsCtx,
             (byte**)&frame->data,
             (int*)&frame->linesize,
             0,
@@ -223,6 +259,37 @@ Texture1.Sample(Sampler, float2(input.Texture.x, 0.5 + (input.Texture.y / 2))).r
         mFrame.SRV      = [device.CreateShaderResourceView(mFrame.Texture[0], srvDesc[0])];
 
         return mFrame;
+    }
+
+    int SwsConvertFields(AVFrame* frame)
+    {
+        const int planes    = 4;
+        byte** source       = stackalloc byte*[planes];
+        int* sourceStride   = stackalloc int[planes];
+        byte** output       = stackalloc byte*[planes];
+        int* outputStride   = stackalloc int[planes];
+
+        for (int i = 0; i < planes; i++)
+        {
+            sourceStride[i] = 2 * frame->linesize[i];
+            outputStride[i] = 2 * swsFrame->linesize[i];
+        }
+
+        int fieldHeight = frame->height / 2;
+        for (int field = 0; field < 2; field++)
+        {
+            for (int i = 0; i < planes; i++)
+            {
+                source[i] = (byte*)frame->data[i] + field * frame->linesize[i];
+                output[i] = (byte*)swsFrame->data[i] + field * swsFrame->linesize[i];
+            }
+
+            int rows = sws_scale(swsCtx, source, sourceStride, 0, fieldHeight, output, outputStride);
+            if (rows != fieldHeight)
+                return rows < 0 ? rows : 0;
+        }
+
+        return frame->height;
     }
 
     void SwsDispose()

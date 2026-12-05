@@ -21,12 +21,30 @@ struct ConfigData
     float saturation;
 
     float uvOffset;
+    float2 chromaOffset;
+    float2 chromaScale;
+    float2 chromaMin;
+    float2 chromaMax;
+    float2 chromaTexel;
+    float4 chromaField;
+    float4 packScale;
+    float4 videoBounds;
 };
 
 cbuffer Config : register(b0)
 {
     ConfigData Config;
 };
+
+inline float2 ChromaUV(float2 uv)
+{
+    float2 pos = uv * Config.chromaScale + Config.chromaOffset;
+#if defined(dPanoWrap) && !defined(dHDRDetect)
+    return float2(pos.x, clamp(pos.y, Config.chromaMin.y, Config.chromaMax.y));
+#else
+    return clamp(pos, Config.chromaMin, Config.chromaMax);
+#endif
+}
 
 #if defined(dYUVLimited)
 static const float3x3 coefs[3] =
@@ -257,6 +275,84 @@ inline float4 PanoSample(Texture2D tex, float2 uv)
 #endif
 #endif
 
+inline float4 ReadChroma(Texture2D tex, float2 pos)
+{
+#if defined(dPanoWrap) && !defined(dHDRDetect)
+    return PanoSample(tex, pos);
+#else
+    return tex.SampleLevel(Sampler, pos, 0);
+#endif
+}
+
+inline float ChromaFieldIndex(float2 uv)
+{
+    float lumaY = (Config.chromaField.w != 0.0 ? 1.0 - uv.y : uv.y) * Config.chromaField.x;
+    return 2.0 * frac(floor(lumaY) * 0.5);
+}
+
+inline float4 SampleChromaRegion(Texture2D tex, float2 uv, float2 first, float2 last, float field)
+{
+    float2 pos = clamp(ChromaUV(uv), first, last);
+#if defined(dChromaFields)
+    // Chroma rows for the two fields alternate in the texture. Interpolate within one field.
+    float lumaY = (Config.chromaField.w != 0.0 ? 1.0 - uv.y : uv.y) * Config.chromaField.x - 0.5;
+    float row = (lumaY - field - 2.0 * Config.chromaField.z) / Config.chromaField.y + field;
+    if (Config.chromaField.w != 0.0)
+    {
+        float lastRow = 1.0 / Config.chromaTexel.y - 1.0;
+        row = lastRow - row;
+        field = 2.0 * frac((lastRow - field) * 0.5);
+    }
+    float tap = (row - field) * 0.5;
+    float firstTap = ceil(((first.y / Config.chromaTexel.y - 0.5) - field) * 0.5 - 0.001);
+    float lastTap = floor(((last.y / Config.chromaTexel.y - 0.5) - field) * 0.5 + 0.001);
+    if (firstTap <= lastTap)
+    {
+        float2 rows = 2.0 * clamp(floor(tap) + float2(0, 1), firstTap, lastTap) + field + 0.5;
+        rows *= Config.chromaTexel.y;
+        return lerp(ReadChroma(tex, float2(pos.x, rows.x)), ReadChroma(tex, float2(pos.x, rows.y)), frac(tap));
+    }
+#endif
+    return ReadChroma(tex, pos);
+}
+
+inline float4 SampleChroma(Texture2D tex, float2 uv)
+{
+#if defined(dChromaFields)
+    return SampleChromaRegion(tex, uv, Config.chromaMin, Config.chromaMax, ChromaFieldIndex(uv));
+#else
+    return ReadChroma(tex, ChromaUV(uv));
+#endif
+}
+
+inline float4 SampleSplitChroma(Texture2D tex, float2 uv, float2 low, float2 high)
+{
+    float2 first = (floor(low * Config.chromaScale / Config.chromaTexel) + 0.5) * Config.chromaTexel;
+    float2 last = (ceil(high * Config.chromaScale / Config.chromaTexel) - 0.5) * Config.chromaTexel;
+    return SampleChromaRegion(tex, uv, max(first, Config.chromaMin), min(last, Config.chromaMax), ChromaFieldIndex(uv));
+}
+
+inline float4 SampleLeftChroma(Texture2D tex, float2 uv)
+{
+    uv.x -= Config.uvOffset;
+    // At full chroma width each output texel covers two source columns. The two bilinear
+    // samples at half-texel offsets give a three-tap average centered on the left luma column.
+    float halfWidth = Config.uvOffset * (Config.chromaTexel.x <= 2.0 * Config.uvOffset ? 1.0 : 0.0);
+#if defined(dChromaFields)
+    float row = floor(uv.y * Config.chromaField.x * 0.5);
+    float field = 2.0 * frac(row * 0.5);
+    uv.y = (2.0 * row - field + 1.5) / Config.chromaField.x;
+    if (halfWidth > 0.0)
+        return 0.5 * (SampleChromaRegion(tex, uv - float2(halfWidth, 0), Config.chromaMin, Config.chromaMax, field) +
+                      SampleChromaRegion(tex, uv + float2(halfWidth, 0), Config.chromaMin, Config.chromaMax, field));
+    return SampleChromaRegion(tex, uv, Config.chromaMin, Config.chromaMax, field);
+#else
+    if (halfWidth > 0.0)
+        return 0.5 * (SampleChroma(tex, uv - float2(halfWidth, 0)) + SampleChroma(tex, uv + float2(halfWidth, 0)));
+    return SampleChroma(tex, uv);
+#endif
+}
+
 "u8;
 
     static ReadOnlySpan<byte> PS_MAIN => @"
@@ -273,6 +369,12 @@ float4 main(PSInput input) : SV_TARGET
 
 #if defined(dPano360) && !defined(dHDRDetect)
     input.Texture = lerp(Pano.sourceRegion.xy, Pano.sourceRegion.zw, PanoProject(input.ViewTexture));
+#endif
+
+#if defined(dPanoWrap) || defined(dHDRDetect)
+    float2 videoUV = input.Texture;
+#else
+    float2 videoUV = clamp(input.Texture, Config.videoBounds.xy, Config.videoBounds.zw);
 #endif
 
 "u8;

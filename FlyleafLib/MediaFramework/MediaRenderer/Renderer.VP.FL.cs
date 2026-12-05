@@ -122,7 +122,14 @@ public unsafe partial class Renderer
 
         public float Saturation;    //  0.0  to 2.0     (1.0 default)
         public float UVOffset;
-        Vector2 pad;
+        public Vector2 ChromaOffset;
+        public Vector2 ChromaScale;
+        public Vector2 ChromaMin;
+        public Vector2 ChromaMax;
+        public Vector2 ChromaTexel;
+        public Vector4 ChromaField;
+        public Vector4 PackScale;
+        public Vector4 VideoBounds;
 
         public PSBufferType()
         {
@@ -130,6 +137,7 @@ public unsafe partial class Renderer
             Contrast   = 1;
             Hue        = 0;
             Saturation = 1;
+            VideoBounds = new(0, 0, 1, 1);
         }
     }
 
@@ -289,7 +297,7 @@ public unsafe partial class Renderer
 
         vsData.Matrix = Matrix4x4.CreateFromYawPitchRoll(0.0f, 0.0f, (float) (Math.PI / 180 * rotation));
 
-        vflip = userVFlip ^ scfg.VFlip;
+        vflip = userVFlip ^ (VideoProcessor != VideoProcessors.SwsScale && scfg.VFlip);
 
         if (userHFlip || vflip)
         {
@@ -333,18 +341,38 @@ public unsafe partial class Renderer
         };
 
         var alphaPos = splitFrameAlphaPosition;
+        var halfTexel = new Vector2(0.5f / sourceWidth, 0.5f / sourceHeight);
 
         if (alphaPos != SplitFrameAlphaPosition.None)
         {
+            bool split = psCase is PSCase.HW or PSCase.YUVSemiPlanar ||
+                (psCase == PSCase.YUVPlanar && scfg.PixelPlanes < 4) ||
+                (psCase == PSCase.SwsScale && scfg.ColorType == ColorType.YUV && scfg.PixelPlanes < 4);
             if (alphaPos is SplitFrameAlphaPosition.Left or SplitFrameAlphaPosition.Right)
+            {
                 VisibleWidth /= 2;
+                if (split)
+                    halfTexel.X *= 2;
+            }
             else
+            {
                 VisibleHeight /= 2;
+                if (split)
+                    halfTexel.Y *= 2;
+            }
         }
+
+        // Keep the vertex crop at pixel boundaries and the filter inside the visible texel centers.
+        var first = new Vector2(vsData.Crop.X, vsData.Crop.Y);
+        var last = new Vector2(vsData.Crop.Z, vsData.Crop.W);
+        halfTexel = Vector2.Min(halfTexel, (last - first) * 0.5f);
+        first += halfTexel;
+        last -= halfTexel;
+        psData.VideoBounds = new(first.X, first.Y, last.X, last.Y);
 
         SetVisibleSizeAndRatioHelper();
 
-        vpRequests |= VPRequestType.Viewport | VPRequestType.UpdateVS;
+        vpRequests |= VPRequestType.Viewport | VPRequestType.UpdateVS | VPRequestType.UpdatePS;
     }
 
     internal void FLUpdateTargetNitsConfig(bool hdr)
@@ -556,7 +584,7 @@ public unsafe partial class Renderer
         foreach(var shader in psShader.Values)
             shader.Dispose();
         psShader.Clear();
-        psIdPrev = "f^";
+        psIdPrev = null;
         
         vsBuffer.       Dispose();
         psBuffer.       Dispose();

@@ -8,10 +8,7 @@ namespace FlyleafLib.MediaFramework.MediaStream;
 
 public unsafe class VideoStream : StreamBase
 {
-    /* TODO
-     * Color Primaries (not really required?)
-     * Chroma Location (when we add support in renderer)
-     */
+    // TODO: Color Primaries (not really required?)
 
     public AVRational                   SAR                 { get; set; }
     public ColorRange                   ColorRange          { get; set; }
@@ -49,6 +46,8 @@ public unsafe class VideoStream : StreamBase
     internal uint txtWidth, txtHeight;
     internal CropRect cropStream, Crop; // Stream Crop + Codec Padding + Texture Padding
     internal byte[] iccData;
+    internal AVChromaLocation ChromaLocation;
+    internal bool MixedPlaneStrides;
 
     public VideoStream(Demuxer demuxer, AVStream* st) : base(demuxer, st)
         => Type = MediaType.Video;
@@ -348,6 +347,14 @@ public unsafe class VideoStream : StreamBase
         else
             FieldOrder = codecCtx->field_order == AVFieldOrder.Tt ? VideoFrameFormat.InterlacedTopFieldFirst : (codecCtx->field_order == AVFieldOrder.Bb ? VideoFrameFormat.InterlacedBottomFieldFirst : VideoFrameFormat.Progressive);
 
+        ChromaLocation = frame->chroma_location;
+        if (ChromaLocation == AVChromaLocation.Unspecified)
+            ChromaLocation = codecCtx->chroma_sample_location != AVChromaLocation.Unspecified
+                ? codecCtx->chroma_sample_location : cp->chroma_location;
+        if (ChromaLocation == AVChromaLocation.Unspecified && ColorType == ColorType.YUV &&
+            (PixelFormatDesc->log2_chroma_w != 0 || PixelFormatDesc->log2_chroma_h != 0))
+            ChromaLocation = AVChromaLocation.Left;
+
         if (ColorTransfer == AVColorTransferCharacteristic.Unspecified) // TBR: AVStream has AribStdB67 and Frame/CodecCtx has Bt2020_10 (priority to stream?)*
         {
             if (frame->color_trc != AVColorTransferCharacteristic.Unspecified)
@@ -452,6 +459,10 @@ public unsafe class VideoStream : StreamBase
             this.iccData = new ReadOnlySpan<byte>(iccData->data, checked((int)iccData->size)).ToArray();
 
         VFlip = frame->linesize[0] < 0;
+        MixedPlaneStrides = false;
+        if (!decoder.HWAccelerated)
+            for (int plane = 1; plane < PixelPlanes; plane++)
+                MixedPlaneStrides |= frame->linesize[plane] != 0 && (frame->linesize[plane] < 0) != VFlip;
         
         if (CanDebug)
             Demuxer.Log.Debug($"Stream Info (Filled)\r\n{GetDump()}");

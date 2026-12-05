@@ -152,6 +152,7 @@ public unsafe partial class Renderer
         ffTextureFEL = new((nint) hwCtx->texture);
         ffTextureFEL.AddRef(); // FFmpeg ref
         ffTextureDescFEL = ffTextureFEL.Description;
+        FLConfigureFELChroma(codecCtx);
     }
 
     bool NeedsHWFrames(AVCodecContext* codecCtx)

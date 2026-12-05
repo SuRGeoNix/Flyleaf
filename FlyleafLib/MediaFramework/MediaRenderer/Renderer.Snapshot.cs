@@ -53,10 +53,11 @@ public unsafe partial class Renderer
 
                     try
                     {
-                        D3Render(rFrame.VPIV, surface?.VPOV ?? snapshot.d3rtv, snapshot.d3view);
+                        D3Render(rFrame.VPIV, surface?.VPOV ?? snapshot.d3rtv,
+                                 surface?.Texture ?? snapshot.txt, surface?.RTV ?? snapshot.rtv, snapshot.d3view);
 
                         if (surface != null && !RunPostProcessor(surface, snapshot.rtv, snapshot.Width, snapshot.Height, snapshot.view, true))
-                            D3Render(rFrame.VPIV, snapshot.d3rtv, snapshot.d3view);
+                            D3Render(rFrame.VPIV, snapshot.d3rtv, snapshot.txt, snapshot.rtv, snapshot.d3view);
                     }
                     finally
                     {
@@ -153,7 +154,7 @@ public unsafe partial class Renderer
         var snapshot = GetSnapshot(width, height);
 
         if (VideoProcessor == VideoProcessors.D3D11)
-            D3Render(frame.VPIV, snapshot.d3rtv, snapshot.d3view);
+            D3Render(frame.VPIV, snapshot.d3rtv, snapshot.txt, snapshot.rtv, snapshot.d3view);
         else
             FLRender(frame, snapshot.rtv, snapshot.view);
             
