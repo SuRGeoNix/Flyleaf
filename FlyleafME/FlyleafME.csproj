@@ -8,8 +8,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>FlyleafME</PackageId>
-    <FlyleafLibPackageVersionRange>[3.12.5,4.0.0)</FlyleafLibPackageVersionRange>
-    <Version>2.0.0-preview.6</Version>
+    <FlyleafLibPackageVersionRange>[3.12.6,4.0.0)</FlyleafLibPackageVersionRange>
+    <Version>2.0.0-preview.7</Version>
     <Authors>SuRGeoNix</Authors>
     <Copyright>SuRGeoNix © 2026</Copyright>
     <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -19,10 +19,9 @@
     <PackageTags>flyleaf flyleaflib flyleafme video audio wpf media player element control</PackageTags>
     <Description>A customizable WPF media player control powered by FlyleafLib, with built-in playback controls, a media queue, and dockable panels.</Description>
 	<PackageReleaseNotes>
-		- Add Settings search that jumps directly to matching options and expands their sections
-		- Add a Subtitles tab to the debug overlay that shows the active renderer and any fallback reason
-		- Use video bounds earlier for subtitle placement and align default text sizing across renderers
-		- Improve contrast for the Settings accent foreground and display PageUp and PageDown consistently in shortcut labels
+		- Video: Shows consistent SD through 8K resolution labels across the playback bar, video track menus and Video panel, including portrait resolutions and common widescreen crops. Track menus also show exact dimensions
+		- Video settings: Adds Flyleaf VP upscaling and downscaling selectors under Output
+		- Subtitles: Enables WebVTT caption formatting by default, replacing leading >> speaker markers with dialogue dashes and italicizing bracketed annotations
 	</PackageReleaseNotes>
   </PropertyGroup>
 

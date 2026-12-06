@@ -8,7 +8,7 @@
 	<PackageIconUrl />
 	<RepositoryUrl></RepositoryUrl>
 	<Description>Media Player .NET Library for WinUI 3/WPF/WinForms (based on FFmpeg/DirectX)</Description>
-	<Version>3.12.5</Version>
+	<Version>3.12.6</Version>
 	<Authors>SuRGeoNix</Authors>
 	<Copyright>SuRGeoNix © 2026</Copyright>
 	<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,13 +17,16 @@
 	<IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReleaseNotes>
-		- Add per-track subtitle renderer selection with a built-in Basic text renderer as the fallback
-		- Fix timing for adjacent and overlapping subtitle cues and clear stale cues when playback changes
-		- Render multi-region bitmap and plugin subtitles with playback-bar avoidance and HDR reference-white mapping
-		- Discover matching subtitle sidecars and saved copies by movie or episode, and recognize filename language tags independently of language preferences
-
-		[Breaking Changes]
-		- Remove Player.Subtitles.Parser. Custom parsers now implement ISubtitlesTextRenderSession and return it from an ISubtitlesRenderer plugin
+		- Config.Video: Introduces UpscalingFilter for Flyleaf VP, which defaults to Bilinear and can be set to CatmullRom
+		- Config.Video: Introduces DownscalingFilter for Flyleaf VP, which defaults to Bilinear and can be set to Area
+		- Player: Fixes leaked zero-latency video frames when reopening a source on the same player
+		- Renderer: Adds Catmull–Rom upscaling for RGB and progressive 4:2:0 and 4:2:2 chroma
+		- Renderer: Adds area downscaling for RGB, luma and progressive 4:2:0, 4:2:2 and 4:4:4 chroma in playback, snapshots and seek previews [#658]
+		- Renderer: Adds support for chroma location
+		- Renderer: Fixes rendering of odd-width and odd-height YUV frames
+		- Renderer: Fixes grayscale detection and padded RGB channel mapping using FFmpeg's component count
+		- Renderer: Fixes subtitle overlay alpha blending on SDR swap chains
+		- Renderer: Possible workaround for memory growth on Intel GPUs by flushing the D3D11 context when switching sources or video tracks
 	</PackageReleaseNotes>
   </PropertyGroup>
 
