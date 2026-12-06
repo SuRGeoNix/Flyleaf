@@ -295,7 +295,7 @@ public unsafe partial class Renderer
         SetViewport(ControlWidth, ControlHeight);
         context.RSSetViewport(Viewport);
 
-        var scale = FLGetScaling(Viewport);
+        var scale = FLApplyDownscalingFilter(FLGetScaling(Viewport));
         var cubicUpscaling = FLCubicUpscaling;
         if (psData.Scale != scale || psData.CubicUpscaling != cubicUpscaling)
         {
@@ -353,9 +353,19 @@ public unsafe partial class Renderer
         if (scalingChromaDownscaleOnly)
             chroma = Vector2.Max(chroma, Vector2.One);
 
+        // On this pixel grid a 2x2 area average is one bilinear read. Chroma has its own grid,
+        // and straight-alpha RGB needs per-texel premultiplication even at an exact 2x reduction.
+        if (rotation == 0 && scalingSourceSize == output * 2 &&
+            view.X == MathF.Floor(view.X) && view.Y == MathF.Floor(view.Y) &&
+            (scfg.ColorType != ColorType.RGB || scfg.PixelFormatDesc->nb_components < 4))
+            full = Vector2.One;
+
         // The area filter covers at most eight source texels per axis.
         return Vector4.Min(new(full.X, full.Y, chroma.X, chroma.Y), new Vector4(8.0f));
     }
+
+    Vector4 FLApplyDownscalingFilter(Vector4 scale)
+        => ucfg.DownscalingFilter == VideoDownscalingFilter.Bilinear ? Vector4.Min(scale, Vector4.One) : scale;
 
     void FLSetRotationFlip()
     {
@@ -645,7 +655,7 @@ public unsafe partial class Renderer
 
     bool FLApplySnapshotScaling(Snapshot snapshot)
     {
-        var scale = snapshot.Scale ??= FLGetScaling(snapshot.view);
+        var scale = FLApplyDownscalingFilter(snapshot.Scale ??= FLGetScaling(snapshot.view));
         // Standalone extractors can change the filter without a viewport request.
         var cubicUpscaling = FLCubicUpscaling;
         if (scale == psData.Scale && cubicUpscaling == psData.CubicUpscaling)

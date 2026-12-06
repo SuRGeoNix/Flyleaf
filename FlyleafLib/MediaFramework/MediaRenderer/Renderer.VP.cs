@@ -114,7 +114,7 @@ public unsafe partial class Renderer
     VPRequestType TakeVPRequests()
         => (VPRequestType)Interlocked.Exchange(ref pendingVPRequests, 0);
 
-    VideoProcessors VPSelection()
+    VideoProcessors VPSelection(out bool supportsFlyleaf, out D3InputConfig d3Input)
     {
         /* D3 Pros
          * - Performance & Power Efficiency
@@ -137,41 +137,42 @@ public unsafe partial class Renderer
          * - Slow Performance (CPU/RAM)
          */
 
-        canFL = VideoDecoder.HWAccelerated ||
+        d3Input = default;
+        supportsFlyleaf = VideoDecoder.HWAccelerated ||
             (!scfg.MixedPlaneStrides && !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) &&
              (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
 
         // 360 Panoramic mode requires Flyleaf VP (custom pixel shader)
         if (Pano360._enabled)
-            return canFL ? VideoProcessors.Flyleaf : VideoProcessors.SwsScale;
+            return supportsFlyleaf ? VideoProcessors.Flyleaf : VideoProcessors.SwsScale;
 
-        if (PreferredVideoProcessor == VideoProcessors.Flyleaf  && canFL)
+        var preferred = PreferredVideoProcessor;
+        if (preferred == VideoProcessors.Flyleaf && supportsFlyleaf)
             return VideoProcessors.Flyleaf;
 
-        if (PreferredVideoProcessor == VideoProcessors.SwsScale) // always support?
+        if (preferred == VideoProcessors.SwsScale) // always support?
             return VideoProcessors.SwsScale;
 
-        bool canD3 = vp != null && (VideoDecoder.HWAccelerated ||
-            (!scfg.VFlip && !scfg.MixedPlaneStrides && scfg.PixelComp0Depth == 8)) && D3SupportsChromaLocation();
-        if (PreferredVideoProcessor == VideoProcessors.D3D11 && canD3)
-            return VideoProcessors.D3D11;
-
-        // Auto Selection | TBR: (Maybe AutoD3D11, AutoFlyleaf or user selection with callback?)
         var fieldType = DeInterlace == DeInterlace.Auto ? scfg.FieldOrder : (VideoFrameFormat)DeInterlace;
-
         bool requiresFL =
             // Alpha | Split Frame Alpha | HV Flip | BT.2020/HDR
-            FLDoviSupported() || !canD3 || scfg.ColorSpace == ColorSpace.BT2020 || scfg.iccData != null || userHFlip || userVFlip || SplitFrameAlphaPosition != SplitFrameAlphaPosition.None || scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha) ||
+            FLDoviSupported() || scfg.ColorSpace == ColorSpace.BT2020 || scfg.iccData != null || userHFlip || userVFlip || SplitFrameAlphaPosition != SplitFrameAlphaPosition.None || scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha) ||
             // SW w/o Deinterlace | Super Resolution
             (!VideoDecoder.HWAccelerated && fieldType == VideoFrameFormat.Progressive && !ucfg.SuperResolution);
 
-        if (canFL && requiresFL)
+        // Auto can select Flyleaf before probing any D3D11 resources.
+        if (preferred != VideoProcessors.D3D11 && supportsFlyleaf && requiresFL)
             return VideoProcessors.Flyleaf;
 
-        if (canD3)
-            return VideoProcessors.D3D11;
+        if (VideoDecoder.HWAccelerated || (!scfg.VFlip && !scfg.MixedPlaneStrides && scfg.PixelComp0Depth == 8))
+            lock (lockD3)
+                if (!D3Disposed && vp != null && D3SelectInput(fieldType) is { } input)
+                {
+                    d3Input = input;
+                    return VideoProcessors.D3D11;
+                }
 
-        return VideoProcessors.SwsScale;
+        return supportsFlyleaf ? VideoProcessors.Flyleaf : VideoProcessors.SwsScale;
     }
 
     internal bool VPConfig(VideoStream videoStream, AVFrame* frame)
@@ -187,7 +188,7 @@ public unsafe partial class Renderer
     }
     internal void VPSwitchCheck()
     {   // User's VP Switch
-        if (scfg != null && VideoProcessor != VPSelection())
+        if (scfg != null && VideoProcessor != VPSelection(out _, out _))
             VPRequest(VPRequestType.ReConfigVP);
     }
     void VPSwitch()
@@ -283,7 +284,10 @@ public unsafe partial class Renderer
 
         var oldVP       = VideoProcessor;
         var vpRequests  = VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.UpdatePS | VPRequestType.UpdateSwapChain; // TBR: we should set them all here as we don't compare with previous states
-        VideoProcessor  = VPSelection();
+        var processor = VPSelection(out canFL, out var d3Input);
+        if (processor == VideoProcessors.D3D11 && d3Input.PackPlanes && !D3EnsurePackPipeline())
+            processor = VPSelection(out canFL, out d3Input);
+        VideoProcessor  = processor;
         isPQSpline      = false;
         isDovi          = false;
         DynamicRange    = "SDR";
@@ -299,7 +303,7 @@ public unsafe partial class Renderer
                 RefreshD3Filters();
             }
 
-            D3Config(frame);
+            D3Config(frame, d3Input);
         }
         else
         {

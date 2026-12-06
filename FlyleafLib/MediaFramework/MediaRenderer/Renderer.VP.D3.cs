@@ -19,7 +19,7 @@ namespace FlyleafLib.MediaFramework.MediaRenderer;
 public unsafe partial class Renderer
 {
     public bool                     D3Disposed      { get; private set; } = true;
-    object lockD3 = new();
+    readonly object lockD3 = new();
 
     public VideoFrameFormat         FieldType       { get; private set; } = VideoFrameFormat.Progressive;
     public bool                     SuperResolution { get; private set; }
@@ -32,10 +32,11 @@ public unsafe partial class Renderer
     ID3DDeviceContextState          d3PackState;
     ID3D11Multithread               d3PackMultithread;
     ID3D11Buffer                    d3PackBuffer;
+    readonly Dictionary<Format, bool> d3PackFormats = [];
+    bool                            d3PackUnavailable;
     static readonly ID3D11ShaderResourceView[] d3PackUnboundPlanes = new ID3D11ShaderResourceView[4];
     ID3D11Texture2D                 d3PaddingTexture;
     ID3D11VideoProcessorOutputView  d3PaddingOutput;
-    ColorSpaceType?                 d3InputColorSpace;
     bool                            d3ResiteChroma;
     static VideoProcessorContentDescription
                                     vped        = new()
@@ -87,6 +88,7 @@ public unsafe partial class Renderer
     D3PaddingBlit?                  d3PaddingBlit;
 
     readonly record struct D3PaddingBlit(uint Width, uint Height, Box ReadRegion, uint X, uint Y);
+    readonly record struct D3InputConfig(ColorSpaceType? ColorSpace, bool PackPlanes, bool ResiteChroma);
 
     bool                            d3CanPresent; // Don't render / present during out of bounds viewport
 
@@ -151,8 +153,9 @@ public unsafe partial class Renderer
         FFmpegSetup();
     }
 
-    bool D3Config(AVFrame* frame)
+    bool D3Config(AVFrame* frame, D3InputConfig input)
     {
+        d3ResiteChroma = input.ResiteChroma;
         if (VideoDecoder.HWAccelerated)
             D3HWConfig();
         else
@@ -173,10 +176,10 @@ public unsafe partial class Renderer
 
         d3ColorIn.YCbCr_Matrix = scfg.ColorSpace != ColorSpace.BT601 ? 1u : 0u;
 
-        if (d3InputColorSpace is { } input)
+        if (input.ColorSpace is { } colorSpace)
         {
             using var videoContext = vc.QueryInterfaceOrNull<ID3D11VideoContext1>();
-            videoContext.VideoProcessorSetStreamColorSpace1(vp, 0, input);
+            videoContext.VideoProcessorSetStreamColorSpace1(vp, 0, colorSpace);
             videoContext.VideoProcessorSetOutputColorSpace1(vp, ColorSpaceType.RgbFullG22NoneP709);
         }
         else
@@ -188,33 +191,31 @@ public unsafe partial class Renderer
         return true;
     }
 
-    bool D3SupportsChromaLocation()
+    D3InputConfig? D3SelectInput(VideoFrameFormat fieldType)
     {
-        d3InputColorSpace = null;
-        d3ResiteChroma = false;
         var desc = scfg.PixelFormatDesc;
-        if (scfg.ColorType != ColorType.YUV)
-            return VideoDecoder.HWAccelerated || scfg.ColorType == ColorType.RGB;
-
         bool hw = VideoDecoder.HWAccelerated;
+        if (scfg.ColorType != ColorType.YUV)
+            return hw || scfg.ColorType == ColorType.RGB ? new D3InputConfig() : null;
+
         if (!hw && scfg.PixelFormat is AVPixelFormat.Uyvy422 or AVPixelFormat.Yvyu422)
-            return false;
-        Format format = hw ? ffTextureDesc.Format : scfg.PixelPlanes > 1 ? Format.NV12 : Format.YUY2;
-        if (!hw && scfg.PixelPlanes > 1)
+            return null;
+
+        bool packSoftware = !hw && scfg.PixelPlanes > 1;
+        Format format = hw ? ffTextureDesc.Format : packSoftware ? Format.NV12 : Format.YUY2;
+        D3InputConfig input = new(null, packSoftware, false);
+        if (packSoftware)
         {
             if (!D3CanPackPlanes(format))
-                return false;
+                return null;
 
             if (desc->log2_chroma_w != 1 ||
                 (desc->log2_chroma_h != 1 && scfg.FieldOrder != VideoFrameFormat.Progressive))
-            {
-                d3ResiteChroma = true;
-                return true;
-            }
+                return input with { ResiteChroma = true };
         }
 
         if (scfg.ChromaLocation == AVChromaLocation.Unspecified || (desc->log2_chroma_w == 0 && desc->log2_chroma_h == 0))
-            return true;
+            return input;
 
         // The SW upload averages the two rows when packing 4:2:2 into 4:2:0.
         var location = scfg.ChromaLocation;
@@ -222,7 +223,7 @@ public unsafe partial class Renderer
             location = AVChromaLocation.Left;
 
         bool full = scfg.ColorRange == ColorRange.Full;
-        ColorSpaceType? input = (location, scfg.ColorSpace, scfg.HDRFormat, full) switch
+        ColorSpaceType? nativeColorSpace = (location, scfg.ColorSpace, scfg.HDRFormat, full) switch
         {
             (AVChromaLocation.Left, ColorSpace.BT601, HDRFormat.None, false) => ColorSpaceType.YcbcrStudioG22LeftP601,
             (AVChromaLocation.Left, ColorSpace.BT601, HDRFormat.None, true) => ColorSpaceType.YcbcrFullG22LeftP601,
@@ -239,18 +240,23 @@ public unsafe partial class Renderer
             _ => null
         };
 
-        if (input is { } colorSpace && D3SupportsInputColorSpace(format, colorSpace))
-        {
-            d3InputColorSpace = colorSpace;
-            return true;
-        }
+        if (nativeColorSpace is { } colorSpace && D3SupportsInputColorSpace(format, colorSpace))
+            return input with { ColorSpace = colorSpace };
 
         // The legacy SDR path assumes left siting. Normalize other positions in the input planes.
         if (scfg.HDRFormat != HDRFormat.None || scfg.ColorSpace == ColorSpace.BT2020)
-            return false;
+            return null;
         if (location == AVChromaLocation.Left)
-            return true;
-        return D3TryResite(format);
+            return input;
+        if (format is (Format.NV12 or Format.P010 or Format.P016) && D3CanPackPlanes(format))
+            return input with { PackPlanes = true, ResiteChroma = true };
+
+        // Keep D3D11 deinterlacing for SDR input that the processor can read directly.
+        if (fieldType != VideoFrameFormat.Progressive &&
+            ve.CheckVideoProcessorFormat(format, out var support).Success && (support & VideoProcessorFormatSupport.Input) != 0)
+            return input;
+
+        return null;
     }
 
     bool D3SupportsInputColorSpace(Format format, ColorSpaceType colorSpace)
@@ -274,16 +280,17 @@ public unsafe partial class Renderer
         }
     }
 
-    bool D3TryResite(Format format)
+    bool D3CanPackPlanes(Format format)
     {
-        if (format is not (Format.NV12 or Format.P010 or Format.P016))
+        if (d3PackUnavailable)
             return false;
 
-        d3ResiteChroma = D3CanPackPlanes(format);
-        return d3ResiteChroma;
+        if (!d3PackFormats.TryGetValue(format, out bool supported))
+            d3PackFormats[format] = supported = D3ProbePackFormat(format);
+        return supported;
     }
 
-    bool D3CanPackPlanes(Format format)
+    bool D3ProbePackFormat(Format format)
     {
         try
         {
@@ -296,27 +303,43 @@ public unsafe partial class Renderer
             var view = vpivd;
             view.Texture2D.ArraySlice = 0;
             using var input = vd.CreateVideoProcessorInputView(texture, ve, view);
-            lock (lockD3)
-                if (d3PackContext == null)
-                {
-                    d3PackBuffer = device.CreateBuffer(psDesc);
-                    try
-                    {
-                        if (!D3TryInitPackState())
-                            d3PackContext = device.CreateDeferredContext();
-                    }
-                    catch
-                    {
-                        d3PackBuffer.Dispose();
-                        d3PackBuffer = null;
-                        throw;
-                    }
-                }
             return true;
         }
         catch (SharpGen.Runtime.SharpGenException)
         {
             return false;
+        }
+    }
+
+    bool D3EnsurePackPipeline()
+    {
+        lock (lockD3)
+        {
+            if (d3PackContext != null)
+                return true;
+            if (d3PackUnavailable)
+                return false;
+
+            try
+            {
+                d3PackBuffer = device.CreateBuffer(psDesc);
+                if (!D3TryInitPackState())
+                    d3PackContext = device.CreateDeferredContext();
+                return true;
+            }
+            catch (SharpGen.Runtime.SharpGenException)
+            {
+                d3PackUnavailable = true;
+                return false;
+            }
+            finally
+            {
+                if (d3PackContext == null)
+                {
+                    d3PackBuffer?.Dispose();
+                    d3PackBuffer = null;
+                }
+            }
         }
     }
 
@@ -1013,19 +1036,25 @@ public unsafe partial class Renderer
 
         FFmpegDispose();
 
-        d3PackContext?.Dispose(); d3PackContext = null;
-        d3PackState?.Dispose(); d3PackState = null;
-        d3PackMultithread?.Dispose(); d3PackMultithread = null;
-        d3PackBuffer?.Dispose(); d3PackBuffer = null;
         d3PaddingOutput?.Dispose(); d3PaddingOutput = null;
         d3PaddingTexture?.Dispose(); d3PaddingTexture = null;
 
-        if (vp != null)
+        lock (lockD3)
         {
-            vp.Dispose(); vp = null;
-            ve.Dispose(); ve = null;
-            vc.Dispose(); vc = null;
-            vd.Dispose(); vd = null;
+            d3PackFormats.Clear();
+            d3PackUnavailable = false;
+            d3PackContext?.Dispose(); d3PackContext = null;
+            d3PackState?.Dispose(); d3PackState = null;
+            d3PackMultithread?.Dispose(); d3PackMultithread = null;
+            d3PackBuffer?.Dispose(); d3PackBuffer = null;
+
+            if (vp != null)
+            {
+                vp.Dispose(); vp = null;
+                ve.Dispose(); ve = null;
+                vc.Dispose(); vc = null;
+                vd.Dispose(); vd = null;
+            }
         }
 
         psYIdPrev = psUVIdPrev = null;

@@ -65,6 +65,11 @@ public enum VideoUpscalingFilter
     Bilinear,
     CatmullRom
 }
+public enum VideoDownscalingFilter
+{
+    Area,
+    Bilinear
+}
 public enum SplitFrameAlphaPosition
 {
     None,

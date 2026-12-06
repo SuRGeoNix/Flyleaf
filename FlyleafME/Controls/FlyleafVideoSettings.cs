@@ -20,6 +20,7 @@ public sealed class FlyleafVideoSettings : FlyleafSettingsEditor
             c.VSync = defaults.VSync; c.MaxOutputFps = defaults.MaxOutputFps; c.ClearScreen = defaults.ClearScreen;
             c.BackColor = defaults.BackColor; c.AllowHDRSwapchain = defaults.AllowHDRSwapchain; c.SuperResolution = defaults.SuperResolution; c.DoubleRate = defaults.DoubleRate;
             c.UpscalingFilter = defaults.UpscalingFilter;
+            c.DownscalingFilter = defaults.DownscalingFilter;
         }, background: true);
         Toggle(display, "Vertical synchronization", "Used by subsequent frame presentation.", () => c.VSync != 0, v => c.VSync = v ? 1u : 0u);
         Number(display, "Maximum output frame rate", "fps", () => c.MaxOutputFps, v => c.MaxOutputFps = v, 1, 1000);
@@ -30,6 +31,9 @@ public sealed class FlyleafVideoSettings : FlyleafSettingsEditor
         Toggle(display, "Super resolution", "Updates the current viewport when supported by the GPU and D3D11 video processor.", () => c.SuperResolution, v => c.SuperResolution = v, background: true);
         Choice(display, "Flyleaf VP upscaling", () => c.UpscalingFilter, v => c.UpscalingFilter = v,
             [(VideoUpscalingFilter.Bilinear, "Bilinear"), (VideoUpscalingFilter.CatmullRom, "Catmull–Rom")]);
+        Choice(display, "Flyleaf VP downscaling", () => c.DownscalingFilter, v => c.DownscalingFilter = v,
+            [(VideoDownscalingFilter.Bilinear, "Bilinear"), (VideoDownscalingFilter.Area, "Area")]);
+        display.Children.Add(Text("To request FlyleafVP, use the processor selector in the Video panel.", true));
         Toggle(display, "Present both deinterlaced fields", "Uses double-rate output for supported deinterlacing. Current deinterlace mode stays in Video adjustments.", () => c.DoubleRate, v => c.DoubleRate = v);
         var advanced = Advanced();
         var device = Group("Graphics device & surface", () => { var defaults = Defaults(); c.GPUAdapter = defaults.GPUAdapter; c.SwapChainFormat = defaults.SwapChainFormat; }, advanced);

@@ -51,7 +51,7 @@ public unsafe partial class Renderer
         {
             if (!Set(ref deInterlace, value)) return;
             var request = VPRequestType.Deinterlace;
-            if (scfg != null && VPSelection() != VideoProcessor)
+            if (scfg != null && VPSelection(out _, out _) != VideoProcessor)
                 request |= VPRequestType.ReConfigVP;
             VPRequest(request);
         }
