@@ -35,6 +35,10 @@ public unsafe partial class Renderer
     internal const string dFilters          = "dFilters";
     internal const string dPanoWrap         = "dPanoWrap";
     internal const string dPano360          = "dPano360";
+    internal const string dFisheye          = "dFisheye";
+    internal const string dFisheyePanorama  = "dFisheyePanorama";
+    internal const string dFisheyeQuad      = "dFisheyeQuad";
+    internal const string dDualFisheye      = "dDualFisheye";
     internal const string dICC              = "dICC";
     internal const string dChromaFields     = "dChromaFields";
     internal const string dOddPackedWidth   = "dOddPackedWidth";
@@ -82,15 +86,44 @@ color = float4(
             felShaderEnabled = false;
         }
 
-        if (Pano360._enabled)
+        activeProjection = Pano360.Projection;
+        if (activeProjection != VideoProjection.None)
         {
             psId += "P";
             defines.Add(dPano360);
-            // Split-alpha sampling uses subregions of the source; retain its existing sampler.
-            if (SplitFrameAlphaPosition == SplitFrameAlphaPosition.None)
+            if (activeProjection == VideoProjection.Equirectangular)
             {
-                psId += "W";
-                defines.Add(dPanoWrap);
+                // Split-alpha sampling uses subregions of the source; retain its existing sampler.
+                if (splitFrameAlphaPosition == SplitFrameAlphaPosition.None)
+                {
+                    psId += "W";
+                    defines.Add(dPanoWrap);
+                }
+            }
+            else if (activeProjection is VideoProjection.DualFisheye or VideoProjection.DualFisheyePanorama)
+            {
+                psId += "D2";
+                defines.Add(dDualFisheye);
+                if (activeProjection == VideoProjection.DualFisheyePanorama)
+                {
+                    psId += "U";
+                    defines.Add(dFisheyePanorama);
+                }
+            }
+            else
+            {
+                psId += "F";
+                defines.Add(dFisheye);
+                if (activeProjection is VideoProjection.FisheyePanorama or VideoProjection.FisheyeQuadPanorama)
+                {
+                    psId += "U";
+                    defines.Add(dFisheyePanorama);
+                }
+                if (activeProjection is VideoProjection.FisheyeQuad or VideoProjection.FisheyeQuadPanorama)
+                {
+                    psId += "Q";
+                    defines.Add(dFisheyeQuad);
+                }
             }
         }
 

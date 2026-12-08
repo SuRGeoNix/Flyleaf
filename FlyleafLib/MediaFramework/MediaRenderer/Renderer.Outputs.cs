@@ -76,7 +76,8 @@ public unsafe partial class Renderer
 
     internal Viewport GetOutputViewport(VideoOutput output, int width, int height, out double sourceRatio)
     {
-        sourceRatio = rotation is 90 or 270 ? 1 / keepRatio : keepRatio;
+        double ratioBeforeRotation = PictureAspectRatio;
+        sourceRatio = rotation is 90 or 270 ? 1 / ratioBeforeRotation : ratioBeforeRotation;
         if (scfg == null || width <= 0 || height <= 0 || !double.IsFinite(sourceRatio) || sourceRatio <= 0)
             return default;
 
@@ -143,8 +144,7 @@ public unsafe partial class Renderer
                 {
                     context.RSSetViewport(Viewport);
                     context.UpdateSubresource(psData, psBuffer);
-                    if (Pano360._enabled)
-                        FLSetPano360();
+                    FLBindProjectionViewport(Viewport);
                 }
             }
         }
@@ -195,8 +195,7 @@ public unsafe partial class Renderer
             data.CubicUpscaling = FLCubicUpscaling;
             context.UpdateSubresource(data, psBuffer);
             context.RSSetViewport(viewport);
-            if (Pano360._enabled)
-                FLSetPano360(viewport.Width, viewport.Height);
+            FLBindProjectionViewport(viewport);
             context.OMSetRenderTargets(chain.BackBufferRtv);
             context.ClearRenderTargetView(chain.BackBufferRtv, ucfg.flBackColor);
             context.Draw(6, 0);

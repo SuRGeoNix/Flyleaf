@@ -367,7 +367,7 @@ public sealed class FlyleafMediaInformation : NotifyPropertyChanged, IDisposable
                 _ => Sections.Processing
             };
         else if (sender != null && ReferenceEquals(sender, renderer?.Pano360))
-            sections = name is null or "" or nameof(Pano360Config.Enabled) ? Sections.Processing : Sections.None;
+            sections = name is null or "" or nameof(Pano360Config.Projection) ? Sections.Processing : Sections.None;
         else if (ReferenceEquals(sender, Engine.Config))
             sections = name is null or "" or nameof(EngineConfig.UIRefresh) ? Sections.Statistics : Sections.None;
         else
@@ -652,7 +652,7 @@ public sealed class FlyleafMediaInformation : NotifyPropertyChanged, IDisposable
             new("HDR output", output != null ? OnOff(output.HDR) : "—"),
             new("Aspect ratio", renderer.AspectRatio.ToString()), new("Zoom", $"{renderer.Zoom:0.###}%"),
             new("Pan X", $"{renderer.PanXOffset:0.###}"), new("Pan Y", $"{renderer.PanYOffset:0.###}"),
-            new("Rotation", $"{renderer.Rotation}°"), new("360°", OnOff(renderer.Pano360.Enabled)),
+            new("Rotation", $"{renderer.Rotation}°"), new("Projection", FlyleafVideoPanel.ProjectionName(renderer.Pano360.Projection)),
             new("Deinterlace", p.Video.IsOpened ? ((DeInterlace)renderer.FieldType) switch
             {
                 DeInterlace.TopField => "Top field first",

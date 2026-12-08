@@ -97,16 +97,7 @@ public unsafe partial class Renderer
     {
         try
         {
-            if (width == 0 && height == 0)
-            {
-                width = VisibleWidth;
-                height = VisibleHeight;
-            }
-            else if (width != 0 && height == 0)
-                height = (uint)(width / curRatio);
-            else if (height != 0 && width == 0)
-                width = (uint)(height * curRatio);
-
+            (width, height) = GetSnapshotSize(width, height);
             var snapshot = GetSnapshot(width, height);
             var texture = GetTexture(snapshot);
             if (texture is null)
@@ -120,16 +111,7 @@ public unsafe partial class Renderer
     {
         try
         {
-            if (width == 0 && height == 0)
-            {
-                width = VisibleWidth;
-                height = VisibleHeight;
-            }
-            else if (width != 0 && height == 0)
-                height = (uint)(width / curRatio);
-            else if (height != 0 && width == 0)
-                width = (uint)(height * curRatio);
-
+            (width, height) = GetSnapshotSize(width, height);
             var snapshot = GetSnapshot(width, height);
             var texture = GetTexture(snapshot);
             if (texture is null)
@@ -139,21 +121,33 @@ public unsafe partial class Renderer
         catch { return null; }
     }
 
+    (uint Width, uint Height) GetSnapshotSize(uint width, uint height)
+    {
+        if (width == 0 && height == 0)
+        {
+            double panoramaRatio = PanoramaAspectRatio;
+            if (panoramaRatio <= 0)
+                return (VisibleWidth, VisibleHeight);
+
+            width = VisibleWidth;
+            height = width == 0 ? 0 : Math.Max(1, (uint)Math.Round(width / panoramaRatio));
+            return rotation is 90 or 270 ? (height, width) : (width, height);
+        }
+
+        if (width == 0)
+            width = (uint)(height * curRatio);
+        else if (height == 0)
+            height = (uint)(width / curRatio);
+
+        return (width, height);
+    }
+
     #region Bitmap Helpers
     public Bitmap GetBitmap(VideoFrame frame, uint width = 0, uint height = 0)
     {   // Extractor example (should be used separate from Player-OnScreen rendering)
         // TBR: Consider using pre-configured textures for better performance (possible caller's responsibility)
 
-        if (width == 0 && height == 0)
-        {
-            width  = VisibleWidth;
-            height = VisibleHeight;
-        }
-        else if (width != 0 && height == 0)
-            height = (uint)(width / curRatio);
-        else if (height != 0 && width == 0)
-            width  = (uint)(height * curRatio);
-
+        (width, height) = GetSnapshotSize(width, height);
         var snapshot = GetSnapshot(width, height);
 
         if (VideoProcessor == VideoProcessors.D3D11)

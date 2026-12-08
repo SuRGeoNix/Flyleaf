@@ -62,8 +62,10 @@ internal static partial class ShaderCompiler
                 if (CanDebug)
                     LogDebug($"Compiling '{uniqueId}'");
 
+                bool useProjection = defines?.Contains(Renderer.dPano360) == true && !defines.Contains(Renderer.dHDRDetect);
+
                 // Wrap only panorama image sampling. HDR detection remains in source space.
-                if (defines?.Contains(Renderer.dPanoWrap) == true && !defines.Contains(Renderer.dHDRDetect))
+                if (useProjection && defines.Contains(Renderer.dPanoWrap))
                 {
                     string sample = hlslSample.ToString();
                     for (int texture = 1; texture <= 4; texture++)
@@ -71,7 +73,10 @@ internal static partial class ShaderCompiler
                     hlslSample = sample;
                 }
 
-                Debug.Assert(PS_HEADER.Length + PS_BT2020.Length + PS_PQSpline.Length + PS_DOVI.Length + PS_MAIN.Length + PS_FOOTER.Length + Encoding.UTF8.GetMaxByteCount(hlslSample.Length) < BUFFER_SIZE);
+                ReadOnlySpan<byte> videoRead = useProjection ? PS_360_SAMPLE : PS_READ_VIDEO;
+                Debug.Assert(PS_HEADER.Length + PS_360.Length + PS_SAMPLING.Length + PS_BT2020.Length + PS_PQSpline.Length
+                    + PS_DOVI.Length + PS_SAMPLE.Length + PS_MAIN.Length + videoRead.Length + PS_FOOTER.Length
+                    + Encoding.UTF8.GetMaxByteCount(hlslSample.Length) < BUFFER_SIZE);
 
                 byte[] bufferPool = ArrayPool<byte>.Shared.Rent(BUFFER_SIZE);
 
@@ -82,6 +87,15 @@ internal static partial class ShaderCompiler
 
                     PS_HEADER.CopyTo(buffer[offset..]);
                     offset += PS_HEADER.Length;
+
+                    if (useProjection)
+                    {
+                        PS_360.CopyTo(buffer[offset..]);
+                        offset += PS_360.Length;
+                    }
+
+                    PS_SAMPLING.CopyTo(buffer[offset..]);
+                    offset += PS_SAMPLING.Length;
                     
                     if (defines != null)
                         if (defines.Contains(Renderer.dBT2020))
@@ -102,9 +116,13 @@ internal static partial class ShaderCompiler
                             }
                         }
 
+                    PS_SAMPLE.CopyTo(buffer[offset..]);
+                    offset += PS_SAMPLE.Length;
+                    offset += Encoding.UTF8.GetBytes(hlslSample, buffer[offset..]);
                     PS_MAIN.CopyTo(buffer[offset..]);
                     offset += PS_MAIN.Length;
-                    offset += Encoding.UTF8.GetBytes(hlslSample, buffer[offset..]);
+                    videoRead.CopyTo(buffer[offset..]);
+                    offset += videoRead.Length;
                     PS_FOOTER.CopyTo(buffer[offset..]);
                     offset += PS_FOOTER.Length;
 

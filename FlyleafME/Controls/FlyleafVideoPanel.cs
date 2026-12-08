@@ -23,7 +23,7 @@ public sealed class FlyleafVideoPanel : StackPanel
     readonly CheckBox enabled = Check("Enable video");
     readonly CheckBox hflip = Check("Flip horizontally");
     readonly CheckBox vflip = Check("Flip vertically");
-    readonly CheckBox panorama = Check("Enable 360° projection");
+    readonly Button projection = Button("Off  ▾");
     readonly Button capture = Button("Choose capture device  ▾");
     readonly Button track = Button("Choose video track  ▾");
     readonly TextBlock trackCaption = new() { TextTrimming = TextTrimming.CharacterEllipsis };
@@ -36,11 +36,16 @@ public sealed class FlyleafVideoPanel : StackPanel
     readonly TextBlock details = Text("Open a video to choose its track.", true);
     readonly TextBlock feedback = Text("", true);
     readonly TextBlock effective = Text("No active processor", true);
+    readonly TextBlock projectionHelp = Text("", true);
     readonly TextBox customRatio = Input("16:9");
     readonly StackPanel framing = new();
     readonly CheckBox interactiveZoom = Check("Interactive zoom");
     readonly StackPanel processing = new();
     readonly StackPanel panoFields = new();
+    readonly StackPanel perspectiveFields = new();
+    readonly StackPanel lensFields = new();
+    readonly StackPanel dualLensFields = new();
+    readonly NumberField lensFov;
     readonly StackPanel cropFields = new();
     readonly List<NumberField> numbers = [];
     readonly TextBox cropLeft = Input("0"), cropTop = Input("0"), cropRight = Input("0"), cropBottom = Input("0");
@@ -50,6 +55,7 @@ public sealed class FlyleafVideoPanel : StackPanel
     Renderer? renderer;
     ContextMenu? openMenu;
     CropRect? displayedCrop;
+    VideoProjection? displayedProjection;
     bool refreshing, refreshQueued;
     const double EditorHeight = 32;
     const double CompactFieldWidth = 76;
@@ -65,7 +71,7 @@ public sealed class FlyleafVideoPanel : StackPanel
         Children.Add(Section("Capture input", capture));
         var picture = new StackPanel();
         var panoBody = new StackPanel();
-        var views = new[] { (Title: "Picture", Body: picture), (Title: "Framing", Body: framing), (Title: "360°", Body: panoBody) };
+        var views = new[] { (Title: "Picture", Body: picture), (Title: "Framing", Body: framing), (Title: "Projection", Body: panoBody) };
         var navigation = new WrapPanel { Margin = new Thickness(0, 12, 0, 8) };
         var buttons = new List<Button>();
         void Select(int index)
@@ -149,20 +155,31 @@ public sealed class FlyleafVideoPanel : StackPanel
         resetCrop.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = cropFields });
         framing.Children.Add(Disclosure("Crop · source pixels", cropFields, resetCrop));
 
-        var resetPano = RendererAction(ResetButton("Reset 360° view"), r =>
+        var resetPano = RendererAction(ResetButton("Reset this projection view"), r =>
         {
+            DiscardNumberDrafts(perspectiveFields);
             DiscardNumberDrafts(panoFields);
             r.Pano360.Reset();
         });
         resetPano.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = panoFields });
-        panoBody.Children.Add(SectionHeading("360° view", resetPano, topMargin: 4));
-        panoBody.Children.Add(panorama);
+        panoBody.Children.Add(SectionHeading("Projection", resetPano, topMargin: 4));
+        panoBody.Children.Add(EditorRow("View", projection));
+        panoBody.Children.Add(projectionHelp);
         AddNumber(panoFields, "Yaw (°)", r => r.Pano360.Yaw, (r, v) => r.Pano360.Yaw = v, _ => true, "Enter a finite angle.");
-        AddNumber(panoFields, "Pitch (°)", r => r.Pano360.Pitch, (r, v) => r.Pano360.Pitch = v, v => v >= -88.2 && v <= 88.2, "Pitch must be between −88.2° and 88.2°.");
-        AddNumber(panoFields, "Zoom", r => r.Pano360.Zoom, (r, v) => r.Pano360.Zoom = v, v => v >= 0.1 && v <= 2, "Projection zoom must be between 0.1 and 2.");
-        AddNumber(panoFields, "FOV (°)", r => r.Pano360.Fov, (r, v) => r.Pano360.Fov = v, v => v >= 30 && v <= 150, "Field of view must be between 30° and 150°.");
+        AddNumber(perspectiveFields, "Pitch (°)", r => r.Pano360.Pitch, (r, v) => r.Pano360.Pitch = v, v => v >= -88.2 && v <= 88.2, "Pitch must be between −88.2° and 88.2°.");
+        AddNumber(perspectiveFields, "Zoom", r => r.Pano360.Zoom, (r, v) => r.Pano360.Zoom = v, v => v >= 0.1 && v <= 2, "Projection zoom must be between 0.1 and 2.");
+        AddNumber(perspectiveFields, "View FOV (°)", r => r.Pano360.Fov, (r, v) => r.Pano360.Fov = v, v => v >= 30 && v <= 150, "Field of view must be between 30° and 150°.");
+        panoFields.Children.Add(perspectiveFields);
         panoBody.Children.Add(panoFields);
-        panoBody.Children.Add(Text("Projection zoom is independent of framing. Reset keeps projection enabled.", true));
+
+        lensFov = AddNumber(lensFields, "Lens FOV (°)", r => r.Pano360.FisheyeFov, (r, v) => r.Pano360.FisheyeFov = v, v => v >= 1 && v <= 359, "Lens field of view must be between 1° and 359°.");
+        AddNumber(lensFields, "Center X", r => r.Pano360.FisheyeCenterX, (r, v) => r.Pano360.FisheyeCenterX = v, v => v >= 0 && v <= 1, "Center must be between 0 and 1.");
+        AddNumber(lensFields, "Center Y", r => r.Pano360.FisheyeCenterY, (r, v) => r.Pano360.FisheyeCenterY = v, v => v >= 0 && v <= 1, "Center must be between 0 and 1.");
+        AddNumber(lensFields, "Radius", r => r.Pano360.FisheyeRadius, (r, v) => r.Pano360.FisheyeRadius = v, v => v >= 0.01 && v <= 2, "Radius is relative to half the shorter source dimension. Enter a value from 0.01 to 2.");
+        panoBody.Children.Add(lensFields);
+        AddDualLens("Left lens", r => r.Pano360.LeftLens, (r, lens) => r.Pano360.LeftLens = lens);
+        AddDualLens("Right lens", r => r.Pano360.RightLens, (r, lens) => r.Pano360.RightLens = lens);
+        panoBody.Children.Add(dualLensFields);
 
         track.Click += (_, _) => ShowTracks();
         capture.Click += (_, _) => ShowCaptureDevices();
@@ -176,8 +193,26 @@ public sealed class FlyleafVideoPanel : StackPanel
         customRatio.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyRatio(); e.Handled = true; } };
         hflip.Click += (_, _) => { if (!refreshing) Change(r => r.HFlip = hflip.IsChecked == true); };
         vflip.Click += (_, _) => { if (!refreshing) Change(r => r.VFlip = vflip.IsChecked == true); };
-        panorama.Click += (_, _) => { if (!refreshing) Change(r => r.Pano360.Enabled = panorama.IsChecked == true); };
+        projection.Click += (_, _) => Choose(projection, Enum.GetValues<VideoProjection>().Select(v => (ProjectionName(v), v)), r => r.Pano360.Projection, (r, v) => r.Pano360.Projection = v);
         Loaded += (_, _) => Attach(); Unloaded += (_, _) => Detach();
+    }
+
+    void AddDualLens(string title, Func<Renderer, FisheyeLens> read, Action<Renderer, FisheyeLens> write)
+    {
+        var fields = new StackPanel();
+        AddNumber(fields, "Lens FOV (°)", r => read(r).Fov, (r, v) => write(r, read(r) with { Fov = v }),
+            v => v >= 1 && v <= 359, "Lens field of view must be between 1° and 359°.");
+        AddNumber(fields, "Center X", r => read(r).CenterX, (r, v) => write(r, read(r) with { CenterX = v }),
+            v => v >= 0 && v <= 1, "Center must be between 0 and 1 within this lens's half of the frame.");
+        AddNumber(fields, "Center Y", r => read(r).CenterY, (r, v) => write(r, read(r) with { CenterY = v }),
+            v => v >= 0 && v <= 1, "Center must be between 0 and 1.");
+        AddNumber(fields, "Radius", r => read(r).Radius, (r, v) => write(r, read(r) with { Radius = v }),
+            v => v >= 0.01 && v <= 2, "Radius is relative to half the shorter dimension of this lens's image.");
+        AddNumber(fields, "Roll (°)", r => read(r).Roll, (r, v) => write(r, read(r) with { Roll = v }), _ => true, "Enter a finite angle.");
+        AddNumber(fields, "Yaw (°)", r => read(r).Yaw, (r, v) => write(r, read(r) with { Yaw = v }), _ => true, "Enter a finite angle.");
+        AddNumber(fields, "Pitch (°)", r => read(r).Pitch, (r, v) => write(r, read(r) with { Pitch = v }),
+            v => v >= -90 && v <= 90, "Pitch must be between −90° and 90°.");
+        dualLensFields.Children.Add(Disclosure(title, fields));
     }
 
     static FrameworkElement Disclosure(string title, UIElement body, Button? reset = null)
@@ -333,7 +368,7 @@ public sealed class FlyleafVideoPanel : StackPanel
             renderer.PropertyChanged -= RendererChanged; renderer.ViewportChanged -= ViewportChanged;
             renderer.Pano360.PropertyChanged -= RendererChanged;
         }
-        renderer = null; displayedCrop = null;
+        renderer = null; displayedCrop = null; displayedProjection = null;
         foreach (var number in numbers) number.Dirty = false;
     }
     void ObserveRenderer()
@@ -414,9 +449,36 @@ public sealed class FlyleafVideoPanel : StackPanel
         details.Text = video != null
             ? $"{FlyleafVideoResolution.FormatDimensions(width, height) ?? "—"} · {video.FPS:0.###} fps"
             : "Open a video to choose its track.";
-        framing.IsEnabled = processing.IsEnabled = panorama.IsEnabled = renderer != null;
+        framing.IsEnabled = processing.IsEnabled = projection.IsEnabled = renderer != null;
         cropFields.IsEnabled = available && player!.Video.IsOpened && renderer != null;
-        panoFields.IsEnabled = renderer?.Pano360.Enabled == true;
+        var mode = renderer?.Pano360.Projection ?? VideoProjection.None;
+        if (displayedProjection != mode)
+        {
+            displayedProjection = mode;
+            RefreshProjectionFields(panoFields);
+            RefreshProjectionFields(perspectiveFields);
+        }
+        projection.Content = $"{ProjectionName(mode)}  ▾";
+        projectionHelp.Text = mode switch
+        {
+            VideoProjection.FisheyePerspective => "Drag the picture to look around. Scroll to zoom the view.",
+            VideoProjection.DualFisheye => "Uses side-by-side lens images. Drag to look around and scroll to zoom.",
+            VideoProjection.FisheyePanorama => "Drag along the strip to rotate the 360° view.",
+            VideoProjection.DualFisheyePanorama => "Shows side-by-side lens images as a 2:1 full-sphere map. Drag horizontally to rotate it.",
+            VideoProjection.FisheyeQuad => "Drag or scroll over a tile to aim or zoom that view.",
+            VideoProjection.FisheyeQuadPanorama => "Drag across a tile to pan. Scroll to zoom, then drag up or down to move within the strip.",
+            _ => ""
+        };
+        projectionHelp.Visibility = projectionHelp.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        panoFields.IsEnabled = mode != VideoProjection.None;
+        perspectiveFields.Visibility = mode is VideoProjection.FisheyePanorama or VideoProjection.FisheyeQuadPanorama or VideoProjection.DualFisheyePanorama
+            ? Visibility.Collapsed : Visibility.Visible;
+        lensFov.Visibility = perspectiveFields.Visibility;
+        lensFields.Visibility = mode is VideoProjection.FisheyePerspective or VideoProjection.FisheyePanorama or
+            VideoProjection.FisheyeQuad or VideoProjection.FisheyeQuadPanorama
+            ? Visibility.Visible : Visibility.Collapsed;
+        dualLensFields.Visibility = mode is VideoProjection.DualFisheye or VideoProjection.DualFisheyePanorama
+            ? Visibility.Visible : Visibility.Collapsed;
         foreach (var number in numbers) number.Refresh(renderer);
         bool originalSize = renderer?.OriginalSize == true;
         sizeMode.IsEnabled = available && player!.Video.IsOpened && renderer != null;
@@ -438,9 +500,19 @@ public sealed class FlyleafVideoPanel : StackPanel
                 entry.Item1.Text = entry.Item2.ToString(CultureInfo.CurrentCulture);
             displayedCrop = crop;
         }
-        hflip.IsChecked = renderer?.HFlip == true; vflip.IsChecked = renderer?.VFlip == true; panorama.IsChecked = renderer?.Pano360.Enabled == true;
+        hflip.IsChecked = renderer?.HFlip == true; vflip.IsChecked = renderer?.VFlip == true;
         refreshing = false;
     }
+
+    void RefreshProjectionFields(StackPanel fields)
+    {
+        foreach (var field in fields.Children.OfType<NumberField>())
+        {
+            field.Dirty = false;
+            field.Refresh(renderer, force: true);
+        }
+    }
+
     void ApplyRatio()
     {
         var text = customRatio.Text.Replace('/', ':'); var parts = text.Split(':');
@@ -456,6 +528,17 @@ public sealed class FlyleafVideoPanel : StackPanel
     {
         VideoProcessors.Flyleaf => "FlyleafVP", VideoProcessors.D3D11 => "D3D11VP",
         VideoProcessors.SwsScale => "Software fallback", _ => "Auto"
+    };
+    internal static string ProjectionName(VideoProjection value) => value switch
+    {
+        VideoProjection.Equirectangular => "360° sphere (equirectangular)",
+        VideoProjection.FisheyePerspective => "Fisheye sphere",
+        VideoProjection.FisheyePanorama => "Fisheye panorama",
+        VideoProjection.FisheyeQuad => "Fisheye quad sphere",
+        VideoProjection.FisheyeQuadPanorama => "Fisheye quad panorama",
+        VideoProjection.DualFisheye => "Dual fisheye sphere",
+        VideoProjection.DualFisheyePanorama => "Dual fisheye panorama",
+        _ => "Off"
     };
     void ApplyCrop()
     {

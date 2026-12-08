@@ -123,6 +123,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     bool                surfaceClosed, surfaceClosing, overlayClosed;
     double              panPrevX, panPrevY;
     bool                isPano360Rotating;
+    int                 pano360Tile;
     POINT               pano360Prev;
     double              pano360VelX, pano360VelY;
     bool                pano360Inertia;
@@ -1191,11 +1192,12 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
             return; // No Capture
         }
 
-        // Pano360 Rotate (direct drag when 360 enabled)
-        else if (Player?.Renderer != null && Player.Renderer.Pano360._enabled)
+        // Drag the projected image with the unmodified left button.
+        else if (Player?.Renderer?.Pano360.CanDrag == true && ProjectionPointerHit(e, window, out int tile))
         {
             StopPano360Navigation();
             isPano360Rotating = true;
+            pano360Tile = tile;
             _ = GetCursorPos(out pMLD);
             pano360Prev = pMLD;
             pano360VelX = 0;
@@ -1262,7 +1264,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
         if (wasPanoRotating)
         {
-            if (allowPanoInertia && pano360Navigation?.Enabled == true &&
+            if (allowPanoInertia && pano360Navigation?.Projection == VideoProjection.Equirectangular &&
                 Stopwatch.GetElapsedTime(pano360PrevTime).TotalMilliseconds < 100 &&
                 (Math.Abs(pano360VelX) > 0.02 || Math.Abs(pano360VelY) > 0.02))
             {
@@ -1332,7 +1334,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
     private void Pano360Inertia_Tick(object sender, EventArgs e)
     {
-        if (!pano360Inertia || Disposed || pano360Navigation?.Enabled != true ||
+        if (!pano360Inertia || Disposed || pano360Navigation?.Projection != VideoProjection.Equirectangular ||
             Player?.Renderer?.Pano360 != pano360Navigation)
         {
             StopPano360Navigation();
@@ -1413,13 +1415,19 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         if (IsSwappingStarted)
             return;
 
-        // 360 Panoramic Rotation (direct drag)
-        if (isPano360Rotating && Player?.Renderer != null)
+        if (isPano360Rotating && Player?.Renderer is { } renderer)
         {
-            var pano = Player.Renderer.Pano360;
+            var pano = renderer.Pano360;
+            if (pano.Projection != VideoProjection.Equirectangular)
+            {
+                renderer.DragFisheye(cur.X - pano360Prev.X, cur.Y - pano360Prev.Y, pano360Tile);
+                pano360Prev = cur;
+                return;
+            }
+
             // Cursor coordinates and renderer viewport dimensions are both physical pixels.
-            double width = Player.Renderer.Viewport.Width;
-            double height = Player.Renderer.Viewport.Height;
+            double width = renderer.Viewport.Width;
+            double height = renderer.Viewport.Height;
             if (width <= 0 || height <= 0) return;
             double dx = (cur.X - pano360Prev.X) / width * 360;
             double dy = (cur.Y - pano360Prev.Y) / height * 180;
@@ -1499,16 +1507,8 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         if (HandleReplicaWheel(e, Surface, AvailableWindows.Surface) || Player?.Renderer == null || e.Delta == 0 || e.Handled)
             return;
 
-        // 360 Panoramic Zoom (wheel without modifier)
-        if (Player.Renderer.Pano360._enabled &&
-            !Keyboard.IsKeyDown(Key.LeftCtrl) && !Keyboard.IsKeyDown(Key.RightCtrl) &&
-            !Keyboard.IsKeyDown(Key.LeftShift) && !Keyboard.IsKeyDown(Key.RightShift))
-        {
-            var pano = Player.Renderer.Pano360;
-            pano.Fov = pano.Fov + (e.Delta > 0 ? -5.0 : 5.0);
-            e.Handled = true;
+        if (HandleProjectionWheel(e, Surface))
             return;
-        }
 
         if      ((Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)) &&
             (PanZoomOnCtrlWheel == AvailableWindows.Surface || PanZoomOnCtrlWheel == AvailableWindows.Both))
@@ -1540,18 +1540,11 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     }
     private void Overlay_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (HandleReplicaWheel(e, Overlay, AvailableWindows.Overlay) || Player?.Renderer == null || e.Delta == 0)
+        if (HandleReplicaWheel(e, Overlay, AvailableWindows.Overlay) || Player?.Renderer == null || e.Delta == 0 || e.Handled)
             return;
 
-        // 360 Panoramic Zoom (wheel without modifier)
-        if (Player.Renderer.Pano360._enabled &&
-            !Keyboard.IsKeyDown(Key.LeftCtrl) && !Keyboard.IsKeyDown(Key.RightCtrl) &&
-            !Keyboard.IsKeyDown(Key.LeftShift) && !Keyboard.IsKeyDown(Key.RightShift))
-        {
-            var pano = Player.Renderer.Pano360;
-            pano.Fov = pano.Fov + (e.Delta > 0 ? -5.0 : 5.0);
+        if (HandleProjectionWheel(e, Overlay))
             return;
-        }
 
         if      ((Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)) &&
             (PanZoomOnCtrlWheel == AvailableWindows.Overlay || PanZoomOnCtrlWheel == AvailableWindows.Both))
@@ -1571,6 +1564,28 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
             else
                 Player.Renderer.RotateLeft();
         }
+    }
+
+    bool ProjectionPointerHit(MouseEventArgs e, Window window, out int tile)
+    {
+        tile = -1;
+        if (Keyboard.Modifiers != ModifierKeys.None || ReplicaOutput != null || Player?.Video.IsOpened != true)
+            return false;
+
+        var point = e.GetPosition(window);
+        tile = Player.Renderer.ProjectionTileAt(point.X * DpiX, point.Y * DpiY);
+        return tile >= 0;
+    }
+
+    bool HandleProjectionWheel(MouseWheelEventArgs e, Window window)
+    {
+        var projection = Player.Renderer.Pano360;
+        if (!projection.CanWheelZoom || !ProjectionPointerHit(e, window, out int tile))
+            return false;
+
+        projection.WheelZoom(e.Delta, tile);
+        e.Handled = true;
+        return true;
     }
 
     bool HandleReplicaWheel(MouseWheelEventArgs e, Window window, AvailableWindows target)

@@ -90,6 +90,20 @@ public unsafe partial class Renderer
     public int      SideYPixels     => sideYPixels;
     int             sideXPixels, sideYPixels;
     internal double curRatio, keepRatio, fillRatio;
+    double PanoramaAspectRatio => VideoProcessor == VideoProcessors.D3D11 ? 0 : activeProjection switch
+    {
+        VideoProjection.FisheyePanorama => 4, // 360 degrees around the lens, 90 from rim to center.
+        VideoProjection.DualFisheyePanorama => 2, // 360 degrees of longitude, 180 of latitude.
+        _ => 0
+    };
+    double PictureAspectRatio
+    {
+        get
+        {
+            double panoramaRatio = PanoramaAspectRatio;
+            return panoramaRatio > 0 ? panoramaRatio : keepRatio;
+        }
+    }
 
     bool            canFL;
     int             pendingVPRequests;
@@ -143,8 +157,8 @@ public unsafe partial class Renderer
             (!scfg.MixedPlaneStrides && !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) &&
              (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
 
-        // 360 Panoramic mode requires Flyleaf VP (custom pixel shader)
-        if (Pano360._enabled)
+        // Projection is performed by the Flyleaf pixel shader.
+        if (Pano360.Enabled)
             return supportsFlyleaf ? VideoProcessors.Flyleaf : VideoProcessors.SwsScale;
 
         var preferred = PreferredVideoProcessor;
@@ -561,6 +575,9 @@ public unsafe partial class Renderer
             // Both the swap-chain surface and the resulting viewport use physical pixels.
             int sourceHeight = (int)VisibleHeight;
             int sourceWidth = Math.Max(1, (int)Math.Round(sourceHeight * keepRatio));
+            double panoramaRatio = PanoramaAspectRatio;
+            if (panoramaRatio > 0)
+                sourceHeight = Math.Max(1, (int)Math.Round(sourceWidth / panoramaRatio));
             if (rotation is 90 or 270)
                 (sourceWidth, sourceHeight) = (sourceHeight, sourceWidth);
 
@@ -614,7 +631,7 @@ public unsafe partial class Renderer
     {
         bool isKeep = AspectRatio == AspectRatio.Keep;
         if (isKeep)
-            curRatio = keepRatio;
+            curRatio = PictureAspectRatio;
         else if (AspectRatio == AspectRatio.Fill)
             curRatio = fillRatio;
         else
@@ -645,7 +662,8 @@ public unsafe partial class Renderer
 
         if (AspectRatio == AspectRatio.Keep)
         {
-            curRatio = rotation == 0 || rotation == 180 ? keepRatio : 1 / keepRatio;
+            double ratio = PictureAspectRatio;
+            curRatio = rotation == 0 || rotation == 180 ? ratio : 1 / ratio;
             player?.Host?.Player_RatioChanged(curRatio);
         }
     }
@@ -670,6 +688,6 @@ enum VPRequestType
     UpdatePS        = 1 << 8,   // Flyleaf
     UpdateVS        = 1 << 9,   // Flyleaf
     UpdateHDR       = 1 << 10,
-    UpdatePano      = 1 << 11,  // Flyleaf - 360 Panoramic params update
+    UpdatePano      = 1 << 11,  // Flyleaf - projection constants
     UpdateSwapChain = 1 << 12,  // SDR <-> HDR/scRGB output
 }
