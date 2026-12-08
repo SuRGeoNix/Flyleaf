@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 using FlyleafLib.MediaPlayer;
+using FlyleafLib.MediaFramework.MediaRenderer;
 
 using static FlyleafLib.Utils.NativeMethods;
 
@@ -29,10 +30,30 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
 
             var oldPlayer = _Player;
             _Player = value;
+            if (value != null)
+                ReleaseReplica();
             SetPlayer(oldPlayer);
+            UpdateReplica();
             Raise(nameof(Player));
             }
         }
+
+    Player replicaPlayer;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Player ReplicaPlayer
+    {
+        get => replicaPlayer;
+        set
+        {
+            if (!Set(ref replicaPlayer, value))
+                return;
+            UpdateReplica();
+        }
+    }
+
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public VideoOutput ReplicaOutput { get; private set; }
 
     bool _IsFullScreen;
     public bool         IsFullScreen    {
@@ -149,6 +170,13 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
     private void Host_DragEnter(object sender, DragEventArgs e) { if (Player != null) e.Effect = DragDropEffects.All; }
     private void Host_MouseWheel(object sender, MouseEventArgs e)
     {
+        if (ReplicaOutput is { } output && e.Delta != 0 && PanZoomOnCtrlWheel && ModifierKeys.HasFlag(Keys.Control))
+        {
+            System.Windows.Point point = new(e.X, e.Y);
+            if (e.Delta > 0) output.ZoomIn(point);
+            else output.ZoomOut(point);
+            return;
+        }
         if (Player == null || e.Delta == 0)
             return;
 
@@ -170,6 +198,13 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
     }
     private void Host_MouseMove(object sender, MouseEventArgs e)
     {
+        if (ReplicaOutput is { } output && e.Button == MouseButtons.Left && PanMoveOnCtrl &&
+            ModifierKeys.HasFlag(Keys.Control) && Width > 0 && Height > 0)
+        {
+            output.SetPan(panPrevX + (e.X - mouseLeftDownPoint.X) / (double)Width,
+                panPrevY + (e.Y - mouseLeftDownPoint.Y) / (double)Height);
+            return;
+        }
         if (Player == null)
             return;
 
@@ -198,6 +233,11 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
             return;
 
         mouseLeftDownPoint = new Point(e.X, e.Y);
+        if (ReplicaOutput is { } output)
+        {
+            panPrevX = output.PanXOffset;
+            panPrevY = output.PanYOffset;
+        }
 
         if (Player != null)
         {
@@ -244,6 +284,61 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
         Player.Renderer.SwapChain.Setup(Handle);
 
         BackColor = WPFToWinFormsColor(Player.Config.Video.BackColor);
+    }
+
+    void UpdateReplica()
+    {
+        ReleaseReplica();
+        if (IsDisposed || Disposing || Player != null || replicaPlayer is not { IsDisposed: false, Renderer: { } renderer })
+            return;
+        try { ReplicaOutput = renderer.CreateOutput(); }
+        catch (ObjectDisposedException) { return; }
+        if (IsHandleCreated)
+            AttachReplica();
+        Raise(nameof(ReplicaOutput));
+    }
+
+    void ReleaseReplica()
+    {
+        if (ReplicaOutput is not { } output)
+            return;
+        ReplicaOutput = null;
+        output.Dispose();
+        Raise(nameof(ReplicaOutput));
+    }
+
+    void AttachReplica()
+    {
+        if (ReplicaOutput is not { } output)
+            return;
+        SetWindowLong(Handle, GetWindowLongEx(Handle) | WindowStylesEx.WS_EX_NOREDIRECTIONBITMAP);
+        output.SetVisible(Visible);
+        output.Attach(Handle);
+        output.Resize(ClientSize.Width, ClientSize.Height);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        AttachReplica();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        ReplicaOutput?.Detach();
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        ReplicaOutput?.Resize(ClientSize.Width, ClientSize.Height);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        ReplicaOutput?.SetVisible(Visible);
     }
 
     public void FullScreen()
@@ -296,6 +391,11 @@ public partial class FlyleafHost : UserControl, IHostPlayer, INotifyPropertyChan
     // TBR: Related to Renderer's WndProc
     protected override void OnPaintBackground(PaintEventArgs pe)
     {
+        if (ReplicaOutput is { Chain.Disposed: false } && replicaPlayer?.Renderer is { } renderer)
+        {
+            renderer.RenderRequest();
+            return;
+        }
         if (Player == null || (Player != null && !Player.WFPresent()))
             base.OnPaintBackground(pe);
     }

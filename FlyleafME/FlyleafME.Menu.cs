@@ -237,6 +237,7 @@ public partial class FlyleafME
         Add(video, "Rotate left 90°", canFrame ? () => ChangeFraming(r => r.RotateLeft()) : null);
         Add(video, "Rotate right 90°", canFrame ? () => ChangeFraming(r => r.RotateRight()) : null);
         Add(video, "Reset framing", canFrame ? () => ChangeFraming(r => r.ResetViewport()) : null);
+        Add(video, "Interactive zoom", () => SetCurrentValue(ShowInteractiveZoomProperty, !ShowInteractiveZoom), ShowInteractiveZoom).IsCheckable = true;
         Separator(video);
         Add(video, "Take snapshot", canFrame && target!.CanPlay ? () =>
         {

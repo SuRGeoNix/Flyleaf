@@ -38,6 +38,7 @@ public sealed class FlyleafVideoPanel : StackPanel
     readonly TextBlock effective = Text("No active processor", true);
     readonly TextBox customRatio = Input("16:9");
     readonly StackPanel framing = new();
+    readonly CheckBox interactiveZoom = Check("Interactive zoom");
     readonly StackPanel processing = new();
     readonly StackPanel panoFields = new();
     readonly StackPanel cropFields = new();
@@ -112,6 +113,11 @@ public sealed class FlyleafVideoPanel : StackPanel
         var zoom = AddNumber(framing, "Zoom (%)", r => r.Zoom, (r, v) => r.Zoom = v, v => v >= 1 && v <= 10000, "Enter a zoom percentage between 1 and 10,000.");
         zoom.Tools(Step("−", "Zoom out", r => r.Zoom = Math.Max(1, r.Zoom - (player?.Config.Video.ZoomOffset ?? 10))),
             Step("+", "Zoom in", r => r.ZoomIn()));
+        interactiveZoom.Margin = new Thickness(0);
+        interactiveZoom.IsEnabled = false;
+        interactiveZoom.SetBinding(ToggleButton.IsCheckedProperty,
+            new Binding("Context.MediaElement.ShowInteractiveZoom") { Source = this, Mode = BindingMode.TwoWay });
+        framing.Children.Add(EditorRow("", interactiveZoom));
         var panX = AddNumber(framing, "Pan X", r => r.PanXOffset, (r, v) => r.PanXOffset = v, v => v >= -10 && v <= 10, "Pan must be between −10 and 10.");
         var panY = AddNumber(framing, "Pan Y", r => r.PanYOffset, (r, v) => r.PanYOffset = v, v => v >= -10 && v <= 10, "Pan must be between −10 and 10.");
         var recenter = RendererAction(Button("Recenter"), r =>
@@ -396,6 +402,7 @@ public sealed class FlyleafVideoPanel : StackPanel
         ObserveRenderer(); refreshing = true;
         var available = player is { IsDisposed: false };
         enabled.IsEnabled = available;
+        interactiveZoom.IsEnabled = Context?.MediaElement != null;
         capture.IsEnabled = available && Context?.MediaElement != null;
         track.IsEnabled = available && (player!.Video.Streams.Count > 0 || player.Playlist.Selected?.ExternalVideoStreams.Count > 0);
         var video = available && player!.Video.IsOpened ? player.Video : null;

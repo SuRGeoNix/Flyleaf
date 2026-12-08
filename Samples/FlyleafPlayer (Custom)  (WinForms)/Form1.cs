@@ -42,8 +42,9 @@ namespace FlyleafPlayer__Custom_
             // Parse the control to the Player
             flyleaf1.Player = Player;
             flyleaf1.Player.PropertyChanged += Player_PropertyChanged; // On Swap you should unsubscribe player 1 and subscribe to player 2
-            flyleaf2.Player = Player2;
-            flyleaf2.Player.Activity.Timeout = 2000; // Enabled on FlyleafHost 2 (2sec)
+
+            //flyleaf2.Player = Player2;
+            //flyleaf2.Player.Activity.Timeout = 2000; // Enabled on FlyleafHost 2 (2sec)
 
             //Player.OpenCompleted += // To handle errors
             //Player.BufferingStarted += // To handle buffering
@@ -81,15 +82,11 @@ namespace FlyleafPlayer__Custom_
             Player.OpenAsync(SampleVideo);
 
             // Sample using a 'custom' IO stream
-            Stream customInput = new FileStream(SampleVideo, FileMode.Open);
-            Player2.OpenAsync(customInput);
+            //Stream customInput = new FileStream(SampleVideo, FileMode.Open);
+            //Player2.OpenAsync(customInput);
 
             // Testing Replica (Don't set flyleaf2.Player in the constructor)
-            // Player.renderer.SetReplica(flyleaf2.Handle);
-
-            // Replica with any Handle (if you don't really need a FlyleafHost)
-            //Player.renderer.SetChildHandle(pnlReplica.Handle);
-
+            flyleaf2.ReplicaPlayer = Player;
         }
 
         private void btnSwap_Click(object sender, EventArgs e)

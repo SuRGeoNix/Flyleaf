@@ -116,6 +116,9 @@ The core .NET media library for applications that need fast, flexible audio and 
 - *Full / Normal Screen*
 - *Resize / Resize & Keep Ratio*
 - *Z-Order*
+
+To show the same video in two hosts, assign `Player` on the main host and set `ReplicaPlayer` on the second host to the same player. This works with WPF, WinForms, and WinUI. The second host owns its `ReplicaOutput`, which provides independent zoom, pan, and aspect ratio. Clear `ReplicaPlayer` to release the view. A replica shares the player's D3D11 device and HDR mode and renders video without the main host's subtitles, Direct2D drawing, or custom post-processing. The [WPF minimap sample](Tests/WpfFlyleafHost/OverlayStandAlone.xaml) uses a replica behind a WPF overlay.
+
 ### *UI Control (FlyleafME)* <sub>*WPF / .NET 10*</sub>
 
 `FlyleafME` package · [Quick start](FlyleafME/README.md)

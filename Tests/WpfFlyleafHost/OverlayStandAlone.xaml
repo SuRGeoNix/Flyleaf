@@ -3,33 +3,29 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:WpfFlyleafHost"
         xmlns:fl="clr-namespace:FlyleafLib.Controls.WPF;assembly=FlyleafLib"
         mc:Ignorable="d" WindowStyle="None" AllowsTransparency="True"
-        Title="OverlayStandAlone" Height="450" Width="800">
+        Title="OverlayStandAlone" Height="450" Width="800" MinHeight="300" MinWidth="480"
+        Loaded="Window_Loaded">
 
     <Grid>
-        <TextBlock Text="FlyleafHost Overlay Main" VerticalAlignment="Top" HorizontalAlignment="Center" FontSize="40" Foreground="DarkRed" Background="Yellow"/>
+        <Border Background="#CC17191D" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="16" Padding="8">
+            <DockPanel LastChildFill="False">
+                <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click" Padding="8 2"/>
+                <Button Content="Open" Command="{Binding Player.Commands.OpenFromFileDialog}" Padding="8 2"/>
+                <Button Content="Play / Pause" Command="{Binding Player.Commands.TogglePlayPause}" Margin="8 0 0 0" Padding="8 2"/>
+                <TextBlock Text="Zoom" Foreground="White" VerticalAlignment="Center" Margin="12 0 6 0"/>
+                <Slider Value="{Binding Player.Renderer.Zoom, Mode=TwoWay}" Minimum="100" Maximum="500" Width="110"
+                        VerticalAlignment="Center" AutomationProperties.Name="Main video zoom"/>
+                <Button Content="Reset" Click="Reset_Click" Margin="8 0 0 0" Padding="8 2"/>
+            </DockPanel>
+        </Border>
 
-        <Slider Value="{Binding Player.Zoom,Mode=TwoWay}" Minimum="0" Maximum="500" VerticalAlignment="Center" HorizontalAlignment="Left" Width="200" Margin="20 0 0 0"/>
-
-        <!--As parent overlay is transparent to be able to handle mouse events requires fake transparency-->
-        <!--Testing Main's Player Replicate to another FlyleafHost (Currently disabled)-->
-        <!--<Grid x:Name="marginTarget" Background="#01000000" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="20 60 0 0">
-            <fl:FlyleafHost x:Name="FlyleafHostReplica" ReplicaPlayer="{Binding Player}"
-                            KeyBindings="None" ToggleFullScreenOnDoubleClick="None" SwapOnDrop="None" OpenOnDrop="None" PanMoveOnCtrl="None" PanRotateOnShiftWheel="None" PanZoomOnCtrlWheel="None"
-                            KeepRatioOnResize="True" PreferredLandscapeWidth="200" PreferredPortraitHeight="200" Width="300" Height="150"
-                            AttachedDragMove="Both" AttachedResize="Both" MarginTarget="{Binding ElementName=marginTarget}">
-                <Grid>
-                    <Border BorderBrush="White" BorderThickness="1"/>
-                    --><!--Interactive zoom rectangle (Fill transparency to handle drag move)--><!--
-                    <Rectangle x:Name="ZoomRect"
-                               MouseDown="ZoomRect_MouseDown" MouseMove="ZoomRect_MouseMove" MouseUp="ZoomRect_MouseUp" LostMouseCapture="ZoomRect_LostMouseCapture"
-                               VerticalAlignment="Top" HorizontalAlignment="Left" Margin="20 20 0 0" Width="50" Height="50" Fill="#01000000" Stroke="Gold" StrokeThickness="2"/>
-
-                </Grid>
-            </fl:FlyleafHost>
-        </Grid>-->
+        <Grid x:Name="marginTarget" Background="#01000000" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="20 70 0 0">
+            <fl:FlyleafZoomOverview x:Name="FlyleafHostReplica" ReplicaPlayer="{Binding Player}"
+                                    Width="300" Height="150" MinWidth="120" MinHeight="70"
+                                    AttachedDragMove="Both" AttachedResize="Both" MarginTarget="{Binding ElementName=marginTarget}"/>
+        </Grid>
 
     </Grid>
 </Window>

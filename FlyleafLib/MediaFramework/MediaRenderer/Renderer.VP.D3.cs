@@ -35,8 +35,7 @@ public unsafe partial class Renderer
     readonly Dictionary<Format, bool> d3PackFormats = [];
     bool                            d3PackUnavailable;
     static readonly ID3D11ShaderResourceView[] d3PackUnboundPlanes = new ID3D11ShaderResourceView[4];
-    ID3D11Texture2D                 d3PaddingTexture;
-    ID3D11VideoProcessorOutputView  d3PaddingOutput;
+    D3PaddingSurface                d3Padding;
     bool                            d3ResiteChroma;
     static VideoProcessorContentDescription
                                     vped        = new()
@@ -88,6 +87,19 @@ public unsafe partial class Renderer
     D3PaddingBlit?                  d3PaddingBlit;
 
     readonly record struct D3PaddingBlit(uint Width, uint Height, Box ReadRegion, uint X, uint Y);
+
+    internal struct D3PaddingSurface
+    {
+        internal ID3D11Texture2D Texture;
+        internal ID3D11VideoProcessorOutputView Output;
+
+        internal void Dispose()
+        {
+            Output?.Dispose();
+            Texture?.Dispose();
+            this = default;
+        }
+    }
     readonly record struct D3InputConfig(ColorSpaceType? ColorSpace, bool PackPlanes, bool ResiteChroma);
 
     bool                            d3CanPresent; // Don't render / present during out of bounds viewport
@@ -657,16 +669,17 @@ public unsafe partial class Renderer
                 DisableSuperRes();
         }
 
+        d3CanPresent = D3ApplyViewport(view, width, height, out d3PaddingBlit);
+    }
+
+    bool D3ApplyViewport(Viewport view, int width, int height, out D3PaddingBlit? padding)
+    {
+        padding = null;
         int right   = (int)(view.X + view.Width);
         int bottom  = (int)(view.Y + view.Height);
 
         if (view.Width < 1 || view.Y >= height || view.X >= width || bottom <= 0 || right <= 0)
-        {
-            d3CanPresent = false;
-            return;
-        }
-
-        d3CanPresent = true;
+            return false;
 
         RawRect dst = new(
                 Math.Max((int)view.X, 0),
@@ -744,7 +757,8 @@ public unsafe partial class Renderer
             Math.Min(srcRight   , (int)(scfg.txtWidth - crop.Right)),
             Math.Min(srcBottom  , (int)(scfg.txtHeight - crop.Bottom)));
             
-        d3PaddingBlit = D3SetBlitRects(dst, new(0, 0, width, height));
+        padding = D3SetBlitRects(dst, new(0, 0, width, height));
+        return true;
     }
 
     D3PaddingBlit? D3SetBlitRects(RawRect destination, RawRect target)
@@ -789,7 +803,11 @@ public unsafe partial class Renderer
     }
     void D3SetSize()
     {
+        if (!SwapChain.CanPresent)
+            return;
+
         SwapChain.VPOV?.Dispose();
+        SwapChain.VPOV = null;
         SetSize();
         SwapChain.VPOV = vd.CreateVideoProcessorOutputView(SwapChain.BackBuffer, ve, vpovd);
         vc.VideoProcessorSetOutputTargetRect(vp, true, new(0, 0, ControlWidth, ControlHeight));
@@ -974,12 +992,12 @@ public unsafe partial class Renderer
             surface = GetPostProcessSurface(false, backBuffer.Description.Width, backBuffer.Description.Height);
 
         D3Blt(surface?.VPOV ?? SwapChain.VPOV, surface?.Texture ?? SwapChain.BackBuffer,
-              surface?.RTV ?? SwapChain.BackBufferRtv, d3PaddingBlit);
+              surface?.RTV ?? SwapChain.BackBufferRtv, d3PaddingBlit, ref d3Padding);
 
         if (surface != null)
         {
             if (!RunPostProcessor(surface, SwapChain.BackBufferRtv, surface.Width, surface.Height, Viewport, false))
-                D3Blt(SwapChain.VPOV, SwapChain.BackBuffer, SwapChain.BackBufferRtv, d3PaddingBlit);
+                D3Blt(SwapChain.VPOV, SwapChain.BackBuffer, SwapChain.BackBufferRtv, d3PaddingBlit, ref d3Padding);
 
             context.OMSetRenderTargets(SwapChain.BackBufferRtv);
         }
@@ -996,11 +1014,11 @@ public unsafe partial class Renderer
 
         vpsa[0].InputSurface= srv;
         vpsa[0].OutputIndex = vpsa[0].InputFrameOrField = secondField ? 1u : 0u;
-        D3Blt(output, texture, rtv, padding);
+        D3Blt(output, texture, rtv, padding, ref d3Padding);
     }
 
     void D3Blt(ID3D11VideoProcessorOutputView output, ID3D11Texture2D texture,
-               ID3D11RenderTargetView rtv, D3PaddingBlit? padding)
+               ID3D11RenderTargetView rtv, D3PaddingBlit? padding, ref D3PaddingSurface cache)
     {
         if (padding is not { } region)
         {
@@ -1009,20 +1027,19 @@ public unsafe partial class Renderer
         }
 
         Format format = texture.Description.Format;
-        if (d3PaddingTexture == null || d3PaddingTexture.Description.Width != region.Width ||
-            d3PaddingTexture.Description.Height != region.Height || d3PaddingTexture.Description.Format != format)
+        if (cache.Texture?.Description is not { } desc || desc.Width != region.Width ||
+            desc.Height != region.Height || desc.Format != format)
         {
-            d3PaddingOutput?.Dispose(); d3PaddingOutput = null;
-            d3PaddingTexture?.Dispose(); d3PaddingTexture = null;
+            cache.Dispose();
             var padded = device.CreateTexture2D(format, region.Width, region.Height, bindFlags: BindFlags.RenderTarget);
-            try { d3PaddingOutput = vd.CreateVideoProcessorOutputView(padded, ve, vpovd); }
+            try { cache.Output = vd.CreateVideoProcessorOutputView(padded, ve, vpovd); }
             catch { padded.Dispose(); throw; }
-            d3PaddingTexture = padded;
+            cache.Texture = padded;
         }
 
-        vc.VideoProcessorBlt(vp, d3PaddingOutput, 0, 1, vpsa).CheckError();
+        vc.VideoProcessorBlt(vp, cache.Output, 0, 1, vpsa).CheckError();
         context.ClearRenderTargetView(rtv, ucfg.flBackColor);
-        context.CopySubresourceRegion(texture, 0, region.X, region.Y, 0, d3PaddingTexture, 0, region.ReadRegion);
+        context.CopySubresourceRegion(texture, 0, region.X, region.Y, 0, cache.Texture, 0, region.ReadRegion);
     }
 
     void D3Dispose()
@@ -1036,8 +1053,7 @@ public unsafe partial class Renderer
 
         FFmpegDispose();
 
-        d3PaddingOutput?.Dispose(); d3PaddingOutput = null;
-        d3PaddingTexture?.Dispose(); d3PaddingTexture = null;
+        d3Padding.Dispose();
 
         lock (lockD3)
         {

@@ -70,6 +70,7 @@ public partial class FlyleafME
         }
         RefreshSubtitleText();
         UpdatePlaybackDisplay();
+        UpdateZoomOverview();
     }
 
     void UpdateSubtitleRenderStyle()
@@ -96,15 +97,25 @@ public partial class FlyleafME
         {
             overlayRenderer.PropertyChanged -= TextRendererChanged;
             overlayRenderer.ViewportChanged -= TextViewportChanged;
+            overlayRenderer.Pano360.PropertyChanged -= ZoomProjectionChanged;
             overlayRenderer.SetBitmapSubtitleObstruction(default);
         }
         overlayRenderer = target;
-        if (target != null) { target.PropertyChanged += TextRendererChanged; target.ViewportChanged += TextViewportChanged; }
+        if (target != null)
+        {
+            target.PropertyChanged += TextRendererChanged;
+            target.ViewportChanged += TextViewportChanged;
+            target.Pano360.PropertyChanged += ZoomProjectionChanged;
+        }
     }
     void TextPlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
         DisplayPlayerProperty(sender, e);
-        if (e.PropertyName is nameof(Player.Renderer) or nameof(Player.IsDisposed)) QueueSubtitleText();
+        if (e.PropertyName is nameof(Player.Renderer) or nameof(Player.IsDisposed))
+        {
+            QueueSubtitleText();
+            UpdateZoomOverview();
+        }
         if (e.PropertyName == nameof(Player.Speed)) Feedback(sender, () => $"Speed ×{overlayPlayer!.Speed:0.###}");
         if (e.PropertyName == nameof(Player.IsRecording)) Feedback(sender, () => overlayPlayer!.IsRecording ? "Recording started" : "Recording stopped");
     }
@@ -128,6 +139,7 @@ public partial class FlyleafME
     void TextVideoChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(Video.Stream)) QueueSubtitleText();
+        if (e.PropertyName is nameof(Video.Stream) or nameof(Video.IsOpened)) UpdateZoomOverview();
     }
     void TextRendererChanged(object? sender, PropertyChangedEventArgs e)
     {

@@ -486,6 +486,22 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     public static readonly DependencyProperty PlayerProperty =
         DependencyProperty.Register(nameof(Player), typeof(Player), _flType, new(null, OnPlayerChanged));
 
+    /// <summary>Provides a secondary video view when this host has no primary Player binding.</summary>
+    public Player ReplicaPlayer
+    {
+        get => (Player)GetValue(ReplicaPlayerProperty);
+        set => SetValue(ReplicaPlayerProperty, value);
+    }
+    public static readonly DependencyProperty ReplicaPlayerProperty =
+        DependencyProperty.Register(nameof(ReplicaPlayer), typeof(Player), _flType,
+            new PropertyMetadata(null, (d, _) => ((FlyleafHost)d).UpdateReplica()));
+
+    static readonly DependencyPropertyKey ReplicaOutputPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(ReplicaOutput), typeof(VideoOutput), _flType, new PropertyMetadata(null));
+    public static readonly DependencyProperty ReplicaOutputProperty = ReplicaOutputPropertyKey.DependencyProperty;
+    public VideoOutput ReplicaOutput => (VideoOutput)GetValue(ReplicaOutputProperty);
+    bool replicaClipped;
+
     public ControlTemplate OverlayTemplate
     {
         get => (ControlTemplate)GetValue(OverlayTemplateProperty);
@@ -612,7 +628,10 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         if (host.Disposed)
             return;
 
+        if (host.Player != null)
+            host.ReleaseReplica();
         host.SetPlayer((Player)e.OldValue);
+        host.UpdateReplica();
     }
     private static void OnIsFullScreenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -720,10 +739,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         if (host.Surface == null)
             return;
 
-        if (host?.Player?.Renderer == null)
-            return;
-
-        host.Player.Renderer.CornerRadius = (CornerRadius)e.NewValue;
+        host.SetVideoCornerRadius((CornerRadius)e.NewValue);
 
     }
     private static void OnVideoBackgroundChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -1106,6 +1122,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
                 IsMinimized = true;
                 break;
         }
+        UpdateReplicaVisibility();
     }
 
     private void Surface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => SO_MouseLeftButtonDown(e, Surface);
@@ -1187,14 +1204,14 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         }
 
         // PanMove
-        else if (Player?.Renderer != null &&
+        else if ((Player?.Renderer != null || ReplicaOutput != null) &&
             (PanMoveOnCtrl == availWindow || PanMoveOnCtrl == AvailableWindows.Both) &&
             (Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)))
         {
             IsPanMoving = true;
             _ = GetCursorPos(out pMLD);
-            panPrevX    = Player.Renderer.PanXOffset;
-            panPrevY    = Player.Renderer.PanYOffset;
+            panPrevX    = ReplicaOutput?.PanXOffset ?? Player.Renderer.PanXOffset;
+            panPrevY    = ReplicaOutput?.PanYOffset ?? Player.Renderer.PanYOffset;
         }
 
         // DragMoveOwner
@@ -1424,6 +1441,12 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         }
 
         // Player's Pan Move (Ctrl + Drag Move)
+        if (IsPanMoving && ReplicaOutput is { } output && Surface.ActualWidth > 0 && Surface.ActualHeight > 0)
+        {
+            output.SetPan(panPrevX + (cur.X - pMLD.X) / (Surface.ActualWidth * DpiX),
+                panPrevY + (cur.Y - pMLD.Y) / (Surface.ActualHeight * DpiY));
+            return;
+        }
         if (IsPanMoving && Player?.Renderer != null)
         {
             Player.Renderer.PanXOffset = panPrevX + ((cur.X - pMLD.X) / Surface.ActualWidth);
@@ -1473,7 +1496,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     {
         // NOTE/WPF BUG: Attached Surface (with Owner) will fire the global events (MouseWheel only?*) twice
 
-        if (Player?.Renderer == null || e.Delta == 0 || e.Handled)
+        if (HandleReplicaWheel(e, Surface, AvailableWindows.Surface) || Player?.Renderer == null || e.Delta == 0 || e.Handled)
             return;
 
         // 360 Panoramic Zoom (wheel without modifier)
@@ -1517,7 +1540,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     }
     private void Overlay_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (Player?.Renderer == null || e.Delta == 0)
+        if (HandleReplicaWheel(e, Overlay, AvailableWindows.Overlay) || Player?.Renderer == null || e.Delta == 0)
             return;
 
         // 360 Panoramic Zoom (wheel without modifier)
@@ -1548,6 +1571,21 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
             else
                 Player.Renderer.RotateLeft();
         }
+    }
+
+    bool HandleReplicaWheel(MouseWheelEventArgs e, Window window, AvailableWindows target)
+    {
+        if (ReplicaOutput is not { } output || e.Handled || e.Delta == 0 ||
+            (PanZoomOnCtrlWheel != target && PanZoomOnCtrlWheel != AvailableWindows.Both) ||
+            !(Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)))
+            return false;
+
+        var point = e.GetPosition(window);
+        Point pixel = new(point.X * DpiX, point.Y * DpiY);
+        if (e.Delta > 0) output.ZoomIn(pixel);
+        else output.ZoomOut(pixel);
+        e.Handled = true;
+        return true;
     }
 
     private void Surface_Closed(object sender, EventArgs e)
@@ -1602,6 +1640,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     }
     private void Surface_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        UpdateReplicaVisibility();
         if (!Surface.IsVisible || Overlay == null)
             return;
 
@@ -1661,6 +1700,60 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
     #endregion
 
     #region Methods
+    void UpdateReplica()
+    {
+        ReleaseReplica();
+        if (isDesignMode || Disposed || Player != null || ReplicaPlayer is not { IsDisposed: false, Renderer: { } renderer })
+            return;
+
+        VideoOutput output;
+        try { output = renderer.CreateOutput(); }
+        catch (ObjectDisposedException) { return; }
+        SetValue(ReplicaOutputPropertyKey, output);
+        output.PropertyChanged += ReplicaOutputChanged;
+        output.SetCornerRadius(IsFullScreen ? CornerRadiusEmpty : CornerRadius);
+        AttachReplica();
+    }
+
+    void ReleaseReplica()
+    {
+        if (ReplicaOutput is not { } output)
+            return;
+        output.PropertyChanged -= ReplicaOutputChanged;
+        SetValue(ReplicaOutputPropertyKey, null);
+        output.Dispose();
+    }
+
+    void AttachReplica()
+    {
+        if (ReplicaOutput is not { } output || SurfaceHandle == 0)
+            return;
+        UpdateReplicaVisibility();
+        output.Attach(SurfaceHandle);
+    }
+
+    void UpdateReplicaVisibility()
+        => ReplicaOutput?.SetVisible(Surface is { IsVisible: true, WindowState: not WindowState.Minimized } && !replicaClipped);
+
+    void ReplicaOutputChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(VideoOutput.SourceAspectRatio))
+            return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(sender, ReplicaOutput))
+                Player_RatioChanged(ReplicaOutput.SourceAspectRatio);
+        });
+    }
+
+    void SetVideoCornerRadius(CornerRadius value)
+    {
+        if (ReplicaOutput is { } output)
+            output.SetCornerRadius(value);
+        else if (Player?.Renderer is { } renderer)
+            renderer.CornerRadius = value;
+    }
+
     public virtual void SetPlayer(Player oldPlayer)
     {
         StopPano360Navigation();
@@ -1749,6 +1842,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         SetWindowLong(SurfaceHandle, GetWindowLongEx(SurfaceHandle) | WindowStylesEx.WS_EX_NOREDIRECTIONBITMAP);
 
         Player?.Renderer.SwapChain.Setup(SurfaceHandle);
+        AttachReplica();
 
         Surface.IsVisibleChanged
                             += Surface_IsVisibleChanged;
@@ -2073,8 +2167,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
                 SetWindowPos(SurfaceHandle, IntPtr.Zero, curRect.Left, curRect.Top, 0, 0, (uint)(SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_NOACTIVATE | SetWindowPosFlags.SWP_NOSIZE));
             }
 
-            if (Player?.Renderer != null)
-                Player.Renderer.CornerRadius = CornerRadiusEmpty;
+            SetVideoCornerRadius(CornerRadiusEmpty);
 
             if (Overlay != null)
             {
@@ -2109,8 +2202,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
             }
 
             // TBR: CornerRadius background has issue it's like a mask color?
-            if (Player?.Renderer != null)
-                Player.Renderer.CornerRadius = CornerRadius;
+            SetVideoCornerRadius(CornerRadius);
 
             if (!IsStandAlone) //when play with alpha video and not standalone, we need to set window state to normal last, otherwise it will be lost the background
                 Surface.WindowState = WindowState.Normal;
@@ -2125,6 +2217,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
     private void SetRectOverlay(object sender, SizeChangedEventArgs e)
     {
+        ReplicaOutput?.Resize((int)Math.Round(Surface.ActualWidth * DpiX), (int)Math.Round(Surface.ActualHeight * DpiY));
         if (OverlayHandle != 0)
             SetWindowPos(OverlayHandle, IntPtr.Zero, 0, 0, (int)Math.Round(Surface.ActualWidth * DpiX), (int)Math.Round(Surface.ActualHeight * DpiY),
                 (uint)(SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_NOACTIVATE));
@@ -2132,12 +2225,16 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
     public void ResetVisibleRect()
     {
+        replicaClipped = false;
+        UpdateReplicaVisibility();
         _ = SetWindowRgn(SurfaceHandle, IntPtr.Zero, true);
         if (OverlayHandle != 0)
             _ = SetWindowRgn(OverlayHandle, IntPtr.Zero, true);
     }
     public void SetVisibleRect(Rect rect)
     {
+        replicaClipped = rect.Width <= 0 || rect.Height <= 0;
+        UpdateReplicaVisibility();
         _ = SetWindowRgn(SurfaceHandle, CreateRectRgn((int)Math.Round(rect.X * DpiX), (int)Math.Round(rect.Y * DpiY), (int)Math.Round(rect.Right * DpiX), (int)Math.Round(rect.Bottom * DpiY)), true);
         if (OverlayHandle != 0)
             _ = SetWindowRgn(OverlayHandle, CreateRectRgn((int)Math.Round(rect.X * DpiX), (int)Math.Round(rect.Y * DpiY), (int)Math.Round(rect.Right * DpiX), (int)Math.Round(rect.Bottom * DpiY)), true);
@@ -2159,6 +2256,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
             pano360Navigation = null;
 
             // Disposes SwapChain Only
+            ReplicaPlayer   = null;
             Player          = null;
             Disposed        = true;
 

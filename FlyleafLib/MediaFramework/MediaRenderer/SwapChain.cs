@@ -28,6 +28,7 @@ public class SwapChain
 
     public ID3D11VideoProcessorOutputView
                                     VPOV            { get; internal set; }
+    internal Renderer.D3PaddingSurface D3Padding;
     public ID3D11Texture2D          BackBuffer => bb;
     ID3D11Texture2D bb;
     public ID3D11RenderTargetView   BackBufferRtv => bbRtv;
@@ -48,6 +49,9 @@ public class SwapChain
     };
 
     int                 controlWidth, controlHeight; // TBR: Updates earlier and waits Resize to update ControlWidth/ControlHeight
+    internal int RequestedWidth => controlWidth;
+    internal int RequestedHeight => controlHeight;
+    readonly VideoOutput output;
     nint                currentMonitor;
     Action<IDXGISwapChain2>
                         WinUIClbk;
@@ -56,9 +60,10 @@ public class SwapChain
     Config.VideoConfig  ucfg;
     object              lockDispose = new();
 
-    internal SwapChain(Renderer renderer)
+    internal SwapChain(Renderer renderer, VideoOutput output = null)
     {
         Renderer    = renderer;
+        this.output = output;
         Log         = renderer.Log;
         ucfg        = renderer.ucfg;
         
@@ -95,20 +100,22 @@ public class SwapChain
         {
             if (!Disposed)
             {
-                if (ControlHwnd == hwnd)
+                if (ControlHwnd == hwnd && (output == null || WinUIClbk == null))
                     return;
 
                 DisposeLocal();
             }
 
             ControlHwnd = hwnd;
+            if (output != null)
+                WinUIClbk = null;
 
             if (hwnd == 0)
                 return;
 
-            if (Renderer.Disposed)
+            if (Renderer.Disposed && output == null)
                 Renderer.SetupLocal();
-            else
+            else if (!Renderer.Disposed)
                 SetupLocal();
         }
     }
@@ -139,6 +146,8 @@ public class SwapChain
             dcTarget.SetRoot(dcVisual).CheckError();
             dcDevice.CreateRectangleClip(out dcClip).CheckError();
 
+            if (output != null)
+                isCornerRadiusEmpty = CornerRadius == CornerRadiusEmpty;
             if (!isCornerRadiusEmpty)
             {
                 SetClipHelper();
@@ -148,7 +157,8 @@ public class SwapChain
             dcDevice.Commit().CheckError();
 
             Engine.Video.Factory.MakeWindowAssociation(ControlHwnd, WindowAssociationFlags.IgnoreAll);
-            AddSubClass();
+            if (output == null)
+                AddSubClass();
 
             SetupLocalHelper();
 
@@ -174,13 +184,15 @@ public class SwapChain
             }
 
             WinUIClbk = scClbkWinUI;
+            if (output != null)
+                ControlHwnd = 0;
 
             if (scClbkWinUI == null)
                 return;
 
-            if (Renderer.Disposed)
+            if (Renderer.Disposed && output == null)
                 Renderer.SetupLocal();
-            else
+            else if (!Renderer.Disposed)
                 SetupLocalWinUI();
         }
     }
@@ -207,12 +219,17 @@ public class SwapChain
     }
     void SetupLocalHelper()
     {
-        context2d   = Renderer.context2d;
+        context2d   = output == null ? Renderer.context2d : null;
 
         ApplyColorSpace(requireSupport: false);
 
         // Only to avoid nulls on resize
         AcquireBackBuffer();
+        if (output != null)
+        {
+            CanPresent = controlWidth > 0 && controlHeight > 0;
+            return;
+        }
         UpdateDisplay();
 
         // Re-evaluate output mode after every swapchain creation/recreation.
@@ -246,11 +263,13 @@ public class SwapChain
             if (Disposed)
                 return;
 
-            Renderer.ClearScreen(force: true, rendererFrame: rendererFrame);
+            if (output == null)
+                Renderer.ClearScreen(force: true, rendererFrame: rendererFrame && !Renderer.HasSecondaryViews);
             Disposed = true;
             CanPresent = false;
             ActiveFormat = null;
-            Renderer.RefreshSwapChainOutput();
+            if (output == null)
+                Renderer.RefreshSwapChainOutput();
 
             if (WinUIClbk != null)
             {
@@ -315,7 +334,8 @@ public class SwapChain
 
         if (sc != null)
         {
-            sc.Release(); // TBR: SwapChainPanel (SCP) should be disposed and create new instance instead (currently used from Template)
+            if (output == null)
+                sc.Release(); // Legacy primary callback owns the additional reference.
             sc.Dispose();
             sc = null;
         }
@@ -341,7 +361,7 @@ public class SwapChain
         controlWidth = width;
         controlHeight = height;
         CanPresent = true;
-        if (needsResize)
+        if (needsResize && output == null)
             Renderer.VPRequest(VPRequestType.Resize);
     }
 
@@ -351,20 +371,30 @@ public class SwapChain
     public Result Present(uint syncInterval, PresentFlags flags)
         => sc.Present(syncInterval, flags);
 
+    internal void SetCompositionScale(float x, float y)
+    {
+        if (WinUIClbk == null)
+            return;
+        using var chain = sc.QueryInterface<IDXGISwapChain2>();
+        chain.MatrixTransform = System.Numerics.Matrix3x2.CreateScale(1 / x, 1 / y);
+    }
+
     internal void SetSize()
     {
         // TBR lock with Resize*
-        Renderer.UpdateSize(controlWidth, controlHeight);
+        int width = controlWidth, height = controlHeight;
+        if (output == null)
+            Renderer.UpdateSize(width, height);
 
-        if (!isCornerRadiusEmpty)
+        if (!isCornerRadiusEmpty && dcClip != null)
         {
-            dcClip.SetRight (Renderer.ControlWidth);
-            dcClip.SetBottom(Renderer.ControlHeight);
+            dcClip.SetRight (width);
+            dcClip.SetBottom(height);
             dcDevice.Commit().CheckError();
         }
 
         ReleaseBackBuffer();
-        sc.ResizeBuffers(0, (uint)Renderer.ControlWidth, (uint)Renderer.ControlHeight, Format.Unknown, SwapChainFlags.None).CheckError();
+        sc.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None).CheckError();
         AcquireBackBuffer();
     }
 
@@ -389,8 +419,8 @@ public class SwapChain
 
             ReleaseBackBuffer();
 
-            uint width  = (uint)Math.Max(Renderer.ControlWidth,  2);
-            uint height = (uint)Math.Max(Renderer.ControlHeight, 2);
+            uint width  = (uint)Math.Max(output == null ? Renderer.ControlWidth : controlWidth,  2);
+            uint height = (uint)Math.Max(output == null ? Renderer.ControlHeight : controlHeight, 2);
 
             ResizeBuffers(width, height, OutputFormat);
 
@@ -414,8 +444,8 @@ public class SwapChain
                 HDR = previous;
                 ReleaseBackBuffer();
 
-                uint width  = (uint)Math.Max(Renderer.ControlWidth,  2);
-                uint height = (uint)Math.Max(Renderer.ControlHeight, 2);
+                uint width  = (uint)Math.Max(output == null ? Renderer.ControlWidth : controlWidth,  2);
+                uint height = (uint)Math.Max(output == null ? Renderer.ControlHeight : controlHeight, 2);
 
                 ResizeBuffers(width, height, previousFormat ?? OutputFormat);
                 ApplyColorSpace(requireSupport: false);
@@ -425,7 +455,7 @@ public class SwapChain
 
             return false;
         }
-        finally { Renderer.RefreshSwapChainOutput(); }
+        finally { if (output == null) Renderer.RefreshSwapChainOutput(); }
     }
 
     void ResizeBuffers(uint width, uint height, Format format)
@@ -464,6 +494,7 @@ public class SwapChain
     void ReleaseBackBuffer()
     {
         Renderer.UnsetRenderTargets();
+        D3Padding.Dispose();
 
         if (bitmap2d != null)
         {
@@ -510,13 +541,13 @@ public class SwapChain
     {   // Dynamic Corner Radius Change
         lock (Renderer.lockDevice)
         {
-            if (Disposed)
+            if (Disposed || dcVisual == null)
                 return;
 
             try
             {
                 bool wasEmpty = isCornerRadiusEmpty;
-                isCornerRadiusEmpty = Renderer.cornerRadius == CornerRadiusEmpty; // Let SCInit do it when SCDisposed
+                isCornerRadiusEmpty = CornerRadius == CornerRadiusEmpty;
 
                 // Don't use canRenderPresent as we will need to keep track to set it when changes
                 if (Disposed)
@@ -539,10 +570,12 @@ public class SwapChain
             }
             catch (Exception e)
             {
-                Log.Error($"Failed to set CornerRadius = {Renderer.cornerRadius} ({e.Message})");
+                Log.Error($"Failed to set CornerRadius = {CornerRadius} ({e.Message})");
             }
         }
     }
+    CornerRadius CornerRadius => output?.CornerRadius ?? Renderer.cornerRadius;
+
     void SetClipHelper()
     {
         dcClip.SetTop   (0);
@@ -550,14 +583,15 @@ public class SwapChain
         dcClip.SetRight (controlWidth);
         dcClip.SetBottom(controlHeight);
         
-        dcClip.SetTopLeftRadiusX        ((float)Renderer.cornerRadius.TopLeft);
-        dcClip.SetTopLeftRadiusY        ((float)Renderer.cornerRadius.TopLeft);
-        dcClip.SetTopRightRadiusX       ((float)Renderer.cornerRadius.TopRight);
-        dcClip.SetTopRightRadiusY       ((float)Renderer.cornerRadius.TopRight);
-        dcClip.SetBottomLeftRadiusX     ((float)Renderer.cornerRadius.BottomLeft);
-        dcClip.SetBottomLeftRadiusY     ((float)Renderer.cornerRadius.BottomLeft);
-        dcClip.SetBottomRightRadiusX    ((float)Renderer.cornerRadius.BottomRight);
-        dcClip.SetBottomRightRadiusY    ((float)Renderer.cornerRadius.BottomRight);
+        var radius = CornerRadius;
+        dcClip.SetTopLeftRadiusX        ((float)radius.TopLeft);
+        dcClip.SetTopLeftRadiusY        ((float)radius.TopLeft);
+        dcClip.SetTopRightRadiusX       ((float)radius.TopRight);
+        dcClip.SetTopRightRadiusY       ((float)radius.TopRight);
+        dcClip.SetBottomLeftRadiusX     ((float)radius.BottomLeft);
+        dcClip.SetBottomLeftRadiusY     ((float)radius.BottomLeft);
+        dcClip.SetBottomRightRadiusX    ((float)radius.BottomRight);
+        dcClip.SetBottomRightRadiusY    ((float)radius.BottomRight);
     }
 
     public FrameStatistics GetFrameStatistics()

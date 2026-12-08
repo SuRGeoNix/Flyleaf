@@ -191,6 +191,16 @@ public unsafe partial class Renderer : NotifyPropertyChanged
         if (CanInfo) Log.Info($"Initialized with Feature Level {(int)FeatureLevel >> 12}.{((int)FeatureLevel >> 8) & 0xf}");
 
         SwapChain.Setup();
+        lock (lockRenderLoops)
+        {
+            foreach (var output in outputs)
+            {
+                output.FailedHdrMode = null;
+                output.CompositionScaleChanged = true;
+                output.Chain.Setup();
+            }
+            UpdateOutputLatency();
+        }
     }
 
     bool isDeviceReset;
@@ -238,7 +248,21 @@ public unsafe partial class Renderer : NotifyPropertyChanged
     internal void Dispose()
     {
         lock (lockDevice)
+        {
+            outputsClosed = true;
             DisposeLocal();
+            lock (lockRenderLoops)
+            {
+                foreach (var output in outputs)
+                {
+                    output.Disposed = true;
+                    output.Chain.Dispose(rendererFrame: false);
+                    output.UpdateViewport(default, 0, 0, 0);
+                }
+                outputs.Clear();
+                outputCount = 0;
+            }
+        }
     }
     void DisposeLocal()
     {
@@ -262,6 +286,9 @@ public unsafe partial class Renderer : NotifyPropertyChanged
             SwapChain.DisposeLocal();
             if (!isDeviceReset)
                 RenderIdleStop(); // Ensures it didn't start again (after CanPresent = false)
+            lock (lockRenderLoops)
+                foreach (var output in outputs)
+                    output.Chain.DisposeLocal(rendererFrame: false);
             Frames.Dispose();
             PostProcessDispose();
             D3Dispose();

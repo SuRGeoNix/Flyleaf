@@ -3,6 +3,7 @@
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.Mathematics;
+using Point = System.Windows.Point;
 
 using FlyleafLib.MediaFramework.MediaFrame;
 using FlyleafLib.MediaFramework.MediaStream;
@@ -219,10 +220,12 @@ public unsafe partial class Renderer
                 {
                     Frames.Dispose();
 
-                    // Clear Screen
-                    context.OMSetRenderTargets(SwapChain.BackBufferRtv);
-                    context.ClearRenderTargetView(SwapChain.BackBufferRtv, ucfg.flBackColor);
-                    SwapChain.Present(1, PresentFlags.None);
+                    if (SwapChain.CanPresent)
+                    {
+                        context.OMSetRenderTargets(SwapChain.BackBufferRtv);
+                        context.ClearRenderTargetView(SwapChain.BackBufferRtv, ucfg.flBackColor);
+                        SwapChain.Present(1, PresentFlags.None);
+                    }
 
                     return;
                 }
@@ -498,6 +501,9 @@ public unsafe partial class Renderer
     }
     void SetSize()
     {
+        if (!SwapChain.CanPresent)
+            return;
+
         SwapChain.SetSize();
 
         fillRatio = ControlWidth / (double)ControlHeight;
@@ -509,8 +515,26 @@ public unsafe partial class Renderer
     void SetViewport(int width, int height)
     {
         var stream = scfg;
+        bool shouldFill = !OriginalSize && player?.Host?.Player_HandlesRatioResize(width, height) == true;
+        Viewport = CalculateViewport(width, height, curRatio, fillRatio, zoom, zoomCenter,
+            panXOffset, panYOffset, OriginalSize, shouldFill, out sideXPixels, out sideYPixels);
+        var viewport = Viewport;
+        Volatile.Write(ref videoViewport, stream != null && width > 0 && height > 0 && viewport.Width > 0 && viewport.Height > 0
+            ? new VideoViewportSnapshot(stream, new(viewport.X / (double)width, viewport.Y / (double)height,
+                viewport.Width / (double)width, viewport.Height / (double)height))
+            : null);
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    Viewport CalculateViewport(int width, int height, double ratio, double surfaceRatio, double zoom, Point center,
+        double panX, double panY, bool originalSize, bool shouldFill, out int sideX, out int sideY)
+    {
+        sideX = sideY = 0;
+        if (width <= 0 || height <= 0 || !double.IsFinite(ratio) || ratio <= 0)
+            return default;
+
         int newWidth, newHeight;
-        if (OriginalSize && VisibleHeight > 0 && keepRatio > 0)
+        if (originalSize && VisibleHeight > 0 && keepRatio > 0)
         {
             // Correct non-square source pixels using the display ratio before rotation.
             // Both the swap-chain surface and the resulting viewport use physical pixels.
@@ -519,46 +543,36 @@ public unsafe partial class Renderer
             if (rotation is 90 or 270)
                 (sourceWidth, sourceHeight) = (sourceHeight, sourceWidth);
 
-            sideXPixels = width - sourceWidth;
-            sideYPixels = height - sourceHeight;
+            sideX       = width - sourceWidth;
+            sideY       = height - sourceHeight;
             newWidth    = (int)(sourceWidth * zoom);
             newHeight   = (int)(sourceHeight * zoom);
         }
         else
         {
-            bool shouldFill = player?.Host?.Player_HandlesRatioResize(width, height) == true;
-
             // A subpixel fit at the surface edge can become a full uncovered pixel
             // when the fitted viewport is truncated to integer dimensions.
-            if (curRatio < fillRatio)
+            if (ratio < surfaceRatio)
             {
-                double unusedWidth = width - height * curRatio;
+                double unusedWidth = width - height * ratio;
                 newHeight   = (int)(height * zoom);
-                newWidth    = shouldFill || unusedWidth < 1 ? (int)(width * zoom) : (int)(newHeight * curRatio);
-                sideXPixels = (int)unusedWidth & ~1;
-                sideYPixels = 0;
+                newWidth    = shouldFill || unusedWidth < 1 ? (int)(width * zoom) : (int)(newHeight * ratio);
+                sideX       = (int)unusedWidth & ~1;
             }
             else
             {
-                double unusedHeight = height - width / curRatio;
+                double unusedHeight = height - width / ratio;
                 newWidth    = (int)(width * zoom);
-                newHeight   = shouldFill || unusedHeight < 1 ? (int)(height * zoom) : (int)(newWidth / curRatio);
-                sideXPixels = 0;
-                sideYPixels = (int)unusedHeight & ~1;
+                newHeight   = shouldFill || unusedHeight < 1 ? (int)(height * zoom) : (int)(newWidth / ratio);
+                sideY       = (int)unusedHeight & ~1;
             }
         }
 
-        int x = (int)(width * panXOffset) + sideXPixels / 2;
-        int y = (int)(height * panYOffset) + sideYPixels / 2;
-        int xZoomPixels = newWidth - (width - sideXPixels);
-        int yZoomPixels = newHeight - (height - sideYPixels);
-        var viewport = new Viewport((int)(x - xZoomPixels * (float)zoomCenter.X), (int)(y - yZoomPixels * (float)zoomCenter.Y), newWidth, newHeight);
-        Viewport = viewport;
-        Volatile.Write(ref videoViewport, stream != null && width > 0 && height > 0 && newWidth > 0 && newHeight > 0
-            ? new VideoViewportSnapshot(stream, new(viewport.X / (double)width, viewport.Y / (double)height,
-                newWidth / (double)width, newHeight / (double)height))
-            : null);
-        ViewportChanged?.Invoke(this, EventArgs.Empty);
+        int x = (int)(width * panX) + sideX / 2;
+        int y = (int)(height * panY) + sideY / 2;
+        int xZoomPixels = newWidth - (width - sideX);
+        int yZoomPixels = newHeight - (height - sideY);
+        return new Viewport((int)(x - xZoomPixels * (float)center.X), (int)(y - yZoomPixels * (float)center.Y), newWidth, newHeight);
     }
     void SetRotation()
     {
