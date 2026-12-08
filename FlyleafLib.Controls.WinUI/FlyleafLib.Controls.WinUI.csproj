@@ -5,8 +5,8 @@
 		<UseWinUI>true</UseWinUI>
 		<Nullable>enable</Nullable>
 		<Authors>SuRGeoNix</Authors>
-		<Version>1.5.0</Version>
-		<FlyleafLibPackageVersionRange>[3.12.0,4.0.0)</FlyleafLibPackageVersionRange>
+		<Version>1.6.0</Version>
+		<FlyleafLibPackageVersionRange>[3.12.7,4.0.0)</FlyleafLibPackageVersionRange>
 		<Copyright>SuRGeoNix © 2026</Copyright>
 		<PackageProjectUrl>https://github.com/SuRGeoNix/Flyleaf</PackageProjectUrl>
 		<PackageIcon>Flyleaf.png</PackageIcon>
@@ -14,7 +14,9 @@
 		<PackageTags>flyleaf flyleaflib flyleafhost video audio winui media player element control</PackageTags>
 		<Description>FlyleafHost.WinUI: Direct3D 11 Hardware Accelerated Media Surface (based on FlyleafLib)</Description>
 		<PackageReleaseNotes>
-			Updates FlyleafLib
+			- Adds configurable activity timeout, key bindings, mouse bindings, double-click fullscreen, pan, zoom, rotation, and drop-to-open
+			- Fixes DPI, key bindings and fullscreen issues
+			- Updates WindowsAppSDK, FlyleafLib
 		</PackageReleaseNotes>
 	</PropertyGroup>
 	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net8.0-windows10.0.19041.0|AnyCPU'">
