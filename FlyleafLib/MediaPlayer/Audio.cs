@@ -344,7 +344,11 @@ public class Audio : NotifyPropertyChanged
             catch (Exception e)
             {
                 player.Log.Error($"Audio initialization failed ({e.Message})");
-                Enabled = false;
+                // The format callback runs on the decoder. Close it after that callback returns.
+                if (fromFormatChanged)
+                    Task.Run(() => { Enabled = false; });
+                else
+                    Enabled = false;
             }
         }
     }

@@ -2,26 +2,44 @@
 
 public abstract class RunThreadBase : NotifyPropertyChanged
 {
-    Status _Status = Status.Stopped;
+    enum WorkerState { Exited, Active, Parked, Exiting }
+
+    WorkerState workerState = WorkerState.Exited; // Protected by lockStatus.
+    volatile Status _Status = Status.Stopped;
     public Status               Status          {
         get => _Status;
         set
         {
             lock (lockStatus)
             {
+                bool terminal = value is Status.Stopping or Status.Stopped or Status.Ended;
+                if (workerState == WorkerState.Exiting && !terminal)
+                    return;
+
+                Status previous = _Status;
                 if (CanTrace && _Status != Status.QueueFull && value != Status.QueueFull && _Status != Status.QueueEmpty && value != Status.QueueEmpty)
                     Log.Trace($"{_Status} -> {value}");
 
                 _Status = value;
+
+                // Caller-side decode can reach EOF while the worker is parked.
+                if (terminal && workerState != WorkerState.Exited)
+                {
+                    if (workerState == WorkerState.Parked)
+                        threadARE.Set();
+                    workerState = WorkerState.Exiting;
+                }
+
+                if (previous is Status.Pausing or Status.Draining)
+                    Monitor.PulseAll(lockStatus);
             }
         }
     }
     public bool                 IsRunning       {
         get
         {
-            bool ret = false;
-            lock (lockStatus) ret = thread != null && thread.IsAlive && Status != Status.Paused;
-            return ret;
+            lock (lockStatus)
+                return workerState == WorkerState.Active;
         }
     }
 
@@ -52,32 +70,30 @@ public abstract class RunThreadBase : NotifyPropertyChanged
     public void Pause()
     {
         lock (lockActions)
+        lock (lockStatus)
         {
-            lock (lockStatus)
-            {
-                PauseOnQueueFull = false;
+            PauseOnQueueFull = false;
 
-                if (Disposed || thread == null || !thread.IsAlive ||
-                    Status == Status.Stopping   || Status == Status.Stopped ||
-                    Status == Status.Ended      || Status == Status.Paused)
-                    return;
+            if (Disposed || workerState != WorkerState.Active)
+                return;
 
-                if (Status != Status.Pausing)
-                    Status = Status.Pausing;
-            }
+            if (Status != Status.Pausing)
+                Status = Status.Pausing;
 
-            while (Status == Status.Pausing)
-                Thread.Sleep(5);
+            if (thread != Thread.CurrentThread)
+                while (workerState == WorkerState.Active && Status == Status.Pausing)
+                    Monitor.Wait(lockStatus);
         }
     }
     public void Start()
     {
         lock (lockActions)
+        lock (lockStatus)
         {
             int retries = 1;
-            while (thread != null && thread.IsAlive && CriticalArea)
+            while (workerState == WorkerState.Active && CriticalArea)
             {
-                Thread.Sleep(5); // use small steps to re-check CriticalArea (demuxer can have 0 packets again after processing the received ones)
+                Monitor.Wait(lockStatus, 5); // Recheck the packet-queue critical area.
 
                 retries++;
                 if (retries > 16)
@@ -87,95 +103,130 @@ public abstract class RunThreadBase : NotifyPropertyChanged
                 }
             }
 
-            lock (lockStatus)
+            if (Disposed)
+                return;
+
+            PauseOnQueueFull = false;
+
+            // A flush can clear EOF before the previous worker finishes exiting.
+            while (Status != Status.Ended &&
+                   (workerState == WorkerState.Exiting ||
+                    (workerState == WorkerState.Active && Status is (Status.Draining or Status.Pausing))))
             {
-                if (Disposed)
+                if (thread == Thread.CurrentThread)
                     return;
 
-                PauseOnQueueFull = false;
+                Monitor.Wait(lockStatus);
+            }
 
-                while (Status == Status.Draining) Monitor.Wait(lockStatus, 3);
-                while (Status == Status.Stopping) Monitor.Wait(lockStatus, 3);
-                while (Status == Status.Pausing)  Monitor.Wait(lockStatus, 3);
+            if (Status == Status.Ended || workerState == WorkerState.Active)
+                return;
 
-                if (Status == Status.Ended)
-                    return;
-
-                if (Status == Status.Paused)
-                {
-                    threadARE.Set();
-                    while (Status == Status.Paused) Monitor.Wait(lockStatus, 3);
-                    return;
-                }
-
-                if (thread != null && thread.IsAlive)
-                    return; // might re-check CriticalArea
-
-                thread = new(Run)
-                {
-                    #if DEBUG
-                    Name = $"[#{UniqueId}] [{threadName}]",
-                    #endif
-                    IsBackground= true,
-                };
+            if (workerState == WorkerState.Parked)
+            {
+                workerState = WorkerState.Active;
                 Status = Status.Running;
-                thread.Start();
+                threadARE.Set();
+                return;
+            }
 
-                while (!thread.IsAlive)
-                {
-                    if (CanTrace) Log.Trace("Waiting thread to come up");
-                    Thread.Sleep(3);
-                }
+            thread = new(Run)
+            {
+                #if DEBUG
+                Name = $"[#{UniqueId}] [{threadName}]",
+                #endif
+                IsBackground = true,
+            };
+            workerState = WorkerState.Active;
+            Status = Status.Running;
+            try
+            {
+                thread.Start();
+            }
+            catch
+            {
+                workerState = WorkerState.Exited;
+                Status = Status.Stopped;
+                throw;
             }
         }
     }
     public virtual void Stop()
     {
         lock (lockActions)
+        lock (lockStatus)
         {
-            lock (lockStatus)
-            {
-                PauseOnQueueFull = false;
+            PauseOnQueueFull = false;
 
-                if (Disposed || thread == null || !thread.IsAlive ||
-                    Status == Status.Stopping || Status == Status.Stopped || Status == Status.Ended)
-                    return;
-                
+            if (workerState is WorkerState.Active or WorkerState.Parked)
                 Status = Status.Stopping;
-                threadARE.Set();
-            }
 
-            while (Status == Status.Stopping && thread != null && thread.IsAlive)
-                Thread.Sleep(5);
+            // Ended can be published before the worker has released its codec or format context.
+            if (thread != Thread.CurrentThread)
+                while (workerState != WorkerState.Exited)
+                    Monitor.Wait(lockStatus);
         }
     }
 
     protected void Run()
     {
-        if (CanDebug) Log.Debug($"Thread started ({Status})");
-
-        do
+        Status exitStatus;
+        try
         {
-            RunInternal();
+            if (CanDebug) Log.Debug($"Thread started ({Status})");
 
-            if (Status == Status.Pausing)
+            while (true)
             {
-                threadARE.Reset();
-                Status = Status.Paused;
-                threadARE.WaitOne();
-                if (Status == Status.Paused)
+                bool park;
+                lock (lockStatus)
                 {
-                    if (CanDebug) Log.Debug($"{_Status} -> {Status.Running}");
-                    _Status = Status.Running;
+                    if (workerState == WorkerState.Exiting || Status is not (Status.Running or Status.Pausing))
+                    {
+                        workerState = WorkerState.Exiting;
+                        break;
+                    }
+
+                    park = Status == Status.Pausing;
+                    if (park)
+                    {
+                        // Reset and publish Paused under the same lock used to resume or stop.
+                        threadARE.Reset();
+                        workerState = WorkerState.Parked;
+                        Status = Status.Paused;
+                    }
                 }
+
+                if (!park)
+                {
+                    RunInternal();
+                    continue;
+                }
+
+                threadARE.WaitOne();
+                lock (lockStatus)
+                    if (workerState == WorkerState.Parked)
+                    {
+                        workerState = WorkerState.Active;
+                        if (Status == Status.Paused)
+                            Status = Status.Running;
+                    }
             }
+        }
+        finally
+        {
+            lock (lockStatus)
+            {
+                if (Status != Status.Ended)
+                    Status = Status.Stopped;
 
-        } while (Status == Status.Running);
+                exitStatus = Status;
+                CriticalArea = false;
+                workerState = WorkerState.Exited;
+                Monitor.PulseAll(lockStatus);
+            }
+        }
 
-        if (Status != Status.Ended)
-            Status = Status.Stopped;
-
-        if (CanDebug) Log.Debug($"Thread stopped ({Status})");
+        if (CanDebug) Log.Debug($"Thread stopped ({exitStatus})");
     }
     protected abstract void RunInternal();
 }
