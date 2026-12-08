@@ -482,17 +482,38 @@ public unsafe partial class Renderer
 
     IDXGIOutput GetCurrentOutput()
     {
-        nint monitor = MonitorFromWindow(SwapChain.ControlHwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
+        nint monitor = MonitorFromWindow(SwapChain.DisplayHwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
+        var current = FindMonitorOutput(DXGIAdapter, monitor);
+        if (current != null || monitor == 0 || SwapChain.ControlHwnd != 0 || SwapChain.DisplayHwnd == 0)
+            return current;
 
-        for (uint i = 0; DXGIAdapter.EnumOutputs(i, out var output).Success; i++)
+        // A WinUI window can be on a display driven by a different adapter than the renderer.
+        if (DXGI.CreateDXGIFactory1(out IDXGIFactory1 factory).Failure)
+            return null;
+
+        using (factory)
         {
-            if (output.Description.Monitor == monitor)
-                return output;
-
-            output.Dispose();
+            for (uint i = 0; factory.EnumAdapters1(i, out var adapter).Success; i++)
+            {
+                using (adapter)
+                    if (FindMonitorOutput(adapter, monitor) is { } output)
+                        return output;
+            }
         }
 
         return null;
+
+        static IDXGIOutput FindMonitorOutput(IDXGIAdapter adapter, nint monitor)
+        {
+            for (uint i = 0; adapter.EnumOutputs(i, out var output).Success; i++)
+            {
+                if (output.Description.Monitor == monitor)
+                    return output;
+
+                output.Dispose();
+            }
+            return null;
+        }
     }
     internal void UpdateSize(int width, int height)
     {

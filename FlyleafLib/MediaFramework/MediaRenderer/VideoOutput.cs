@@ -14,8 +14,6 @@ public sealed class VideoOutput : NotifyPropertyChanged, IDisposable
     internal bool Disposed;
     internal CornerRadius CornerRadius { get; private set; }
     internal bool? FailedHdrMode;
-    internal (float X, float Y) CompositionScale = (1, 1);
-    internal bool CompositionScaleChanged;
     double zoom = 100;
     Point zoomCenter = new(0.5, 0.5);
     double panX, panY;
@@ -68,9 +66,8 @@ public sealed class VideoOutput : NotifyPropertyChanged, IDisposable
             if (Disposed)
                 return;
 
-            Chain.SetupWinUI(callback);
+            Chain.SetupWinUI(callback, 0);
             FailedHdrMode = null;
-            CompositionScaleChanged = true;
             renderer.UpdateOutputLatency();
         }
         renderer.RenderRequest();
@@ -89,20 +86,11 @@ public sealed class VideoOutput : NotifyPropertyChanged, IDisposable
 
     public void Resize(int pixelWidth, int pixelHeight, float compositionScaleX = 1, float compositionScaleY = 1)
     {
-        if (!(compositionScaleX > 0) || !(compositionScaleY > 0) ||
-            !float.IsFinite(compositionScaleX) || !float.IsFinite(compositionScaleY))
-            return;
-
         lock (renderer.OutputSync)
         {
-            var scale = (compositionScaleX, compositionScaleY);
-            if (Disposed || (CompositionScale == scale && Chain.RequestedWidth == pixelWidth && Chain.RequestedHeight == pixelHeight &&
-                Chain.CanPresent == (pixelWidth > 0 && pixelHeight > 0)))
+            if (Disposed || !Chain.ResizeComposition(pixelWidth, pixelHeight, compositionScaleX, compositionScaleY))
                 return;
 
-            CompositionScaleChanged |= CompositionScale != scale;
-            CompositionScale = scale;
-            Chain.Resize(pixelWidth, pixelHeight);
             if (pixelWidth <= 0 || pixelHeight <= 0)
                 UpdateViewport(default, 0, 0, 0);
         }

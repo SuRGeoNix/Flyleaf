@@ -89,7 +89,12 @@ public class Activity : NotifyPropertyChanged
         Raise(nameof(Mode));
         player.Log.Trace(mode.ToString());
 
-        if (player.Activity.Mode == ActivityMode.Idle && player.Host != null && player.Host.Player_GetFullScreen() && player.Host.Player_CanHideCursor())
+        var host = player.Host;
+        bool hideCursor = mode == ActivityMode.Idle && host != null && host.Player_GetFullScreen() && host.Player_CanHideCursor();
+        if (host?.Player_SetCursorVisible(!hideCursor) == true)
+            return;
+
+        if (hideCursor)
         {
             lock (cursorLocker)
             {

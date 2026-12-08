@@ -196,7 +196,6 @@ public unsafe partial class Renderer : NotifyPropertyChanged
             foreach (var output in outputs)
             {
                 output.FailedHdrMode = null;
-                output.CompositionScaleChanged = true;
                 output.Chain.Setup();
             }
             UpdateOutputLatency();

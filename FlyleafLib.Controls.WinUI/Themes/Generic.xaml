@@ -4,12 +4,14 @@
     xmlns:local="using:FlyleafLib.Controls.WinUI">
 
     <Style TargetType="local:FlyleafHost" >
+        <Setter Property="IsTabStop" Value="True"/>
+        <Setter Property="AllowFocusOnInteraction" Value="False"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:FlyleafHost">
                     <Grid>
-                        <SwapChainPanel x:Name="SCP">
-                            <local:KeyboardFocusControl x:Name="KFC" HorizontalAlignment="Left" Height="0" VerticalAlignment="Top" Width="0"/>
+                        <SwapChainPanel x:Name="SCP" AllowDrop="{TemplateBinding OpenOnDrop}">
+                            <Border Background="Transparent" IsHitTestVisible="{TemplateBinding OpenOnDrop}" AllowDrop="{TemplateBinding OpenOnDrop}"/>
                         </SwapChainPanel>
                         <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/>
                     </Grid>

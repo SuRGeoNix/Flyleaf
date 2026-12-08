@@ -169,11 +169,8 @@ public unsafe partial class Renderer
         var actualSize = chain.BackBuffer?.Description;
         if (actualSize?.Width != width || actualSize?.Height != height)
             chain.SetSize();
-        if (output.CompositionScaleChanged)
-        {
-            chain.SetCompositionScale(output.CompositionScale.X, output.CompositionScale.Y);
-            output.CompositionScaleChanged = false;
-        }
+        else
+            chain.ApplyCompositionScale();
         var viewport = GetOutputViewport(output, width, height, out double sourceRatio);
         output.UpdateViewport(frame == null ? default : viewport, width, height, sourceRatio);
 

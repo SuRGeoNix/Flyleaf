@@ -3,10 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Threading.Tasks;
 using Windows.Graphics;
 using WinRT.Interop;
@@ -22,29 +19,29 @@ public sealed class FullScreenContainer : ContentControl
 
     public bool IsFullScreen
     {
-        get { return (bool)GetValue(IsFullScreenProperty); }
-        set { SetValue(IsFullScreenProperty, value); }
+        get => (bool)GetValue(IsFullScreenProperty);
+        set => SetValue(IsFullScreenProperty, value);
     }
     public static readonly DependencyProperty IsFullScreenProperty =
         DependencyProperty.Register(nameof(IsFullScreen), typeof(bool), typeof(FullScreenContainer), new PropertyMetadata(false, OnFullScreenChanged));
 
+    /// <summary>Fullscreen the owning window when the container already holds its main content.</summary>
+    public bool UseOwnerWindow { get; set; }
+
     private static void OnFullScreenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        var host = d as FullScreenContainer;
-        if (host == null)
-            return;
-
+        var host = (FullScreenContainer)d;
         if ((bool)e.NewValue)
-            host.FullScreen();
+            host.EnterFullScreen();
         else
-            host.ExitFullScreen();
+            host.LeaveFullScreen();
     }
 
     public nint OwnerHwnd;
     public AppWindow Owner
     {
-        get { return (AppWindow)GetValue(OwnerProperty); }
-        set { SetValue(OwnerProperty, value); }
+        get => (AppWindow)GetValue(OwnerProperty);
+        set => SetValue(OwnerProperty, value);
     }
     public static readonly DependencyProperty OwnerProperty =
         DependencyProperty.Register(nameof(Owner), typeof(AppWindow), typeof(FullScreenContainer), new PropertyMetadata(null));
@@ -52,189 +49,206 @@ public sealed class FullScreenContainer : ContentControl
     public nint FSWHwnd;
     public static Window?       FSW;
     public static AppWindow?    FSWApp;
-    private static Grid         FSWGrid = new();
-
-    public static FullScreenContainer?
-                                FSCInUse; // Each monitor should have one
-
+    public static FullScreenContainer? FSCInUse;
     public static int           FSCCounter;
-
     public static event EventHandler? CustomizeFullScreenWindow;
+
+    static Grid? FSWGrid;
+    bool registered;
+    AppWindowPresenter? previousPresenter;
 
     public FullScreenContainer()
     {
         DefaultStyleKey = typeof(FullScreenContainer);
         IsTabStop = false;
 
-
-        Loaded += (o, e) => FSCCounter++;
-        Unloaded += (o, e) =>
+        Loaded += (_, _) =>
         {
-            FSCCounter--;
-            if (FSCCounter == 0)
-                FSW?.Close();
-        };
-    }
-
-    protected override void OnApplyTemplate()
-    {
-        base.OnApplyTemplate();
-
-        var contentIsland = XamlRoot?.ContentIslandEnvironment?.AppWindowId;
-
-        foreach (IntPtr hWnd in EnumerateProcessWindowHandles(Process.GetCurrentProcess().Id))
-        {
-            WindowId wndId = Win32Interop.GetWindowIdFromWindow(hWnd);
-
-            if (wndId == contentIsland)
+            if (!registered)
             {
-                var appWin = AppWindow.GetFromWindowId(wndId);
-                OwnerHwnd = hWnd;
-                Owner = appWin;
-                break;
+                registered = true;
+                FSCCounter++;
             }
-        }
-
-        if (FSW == null)
-            CreateFSW();
-    }
-
-    private void CreateFSW()
-    {
-        FSW = new Window();
-        FSW.Content = FSWGrid;
-
-        FSWHwnd = WindowNative.GetWindowHandle(FSW);
-        WindowId wndId = Win32Interop.GetWindowIdFromWindow(FSWHwnd);
-
-        FSWApp = AppWindow.GetFromWindowId(wndId);
-        OverlappedPresenter op = ((OverlappedPresenter)FSWApp.Presenter);
-        op.SetBorderAndTitleBar(false, false);
-        op.IsMinimizable = false;
-        op.IsResizable = false;
-
-        FSWApp.IsShownInSwitchers = true;
-        FSWApp.Resize(new(1,1));
-        FSWApp.Hide();
-
-        CustomizeFullScreenWindow?.Invoke(FSW, new());
-    }
-
-    public void FullScreen()
-    {
-        if (FSCInUse != null)
+            UpdateOwner();
+            if (!UseOwnerWindow)
+                EnsureFullscreenWindow();
+            if (IsFullScreen)
+                EnterFullScreen();
+        };
+        Unloaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (FSCInUse == this)
+            if (IsLoaded || !registered)
                 return;
 
-            FSCInUse.IsFullScreen = false;
+            registered = false;
+            LeaveFullScreen();
+            FSWHwnd = 0;
+            if (--FSCCounter == 0)
+                FSW?.Close();
+        });
+    }
+
+    void UpdateOwner()
+    {
+        if (XamlRoot?.ContentIslandEnvironment?.AppWindowId is not { Value: > 0 } id)
+            return;
+
+        OwnerHwnd = Win32Interop.GetWindowFromWindowId(id);
+        Owner = AppWindow.GetFromWindowId(id);
+    }
+
+    void EnsureFullscreenWindow()
+    {
+        if (FSW == null)
+        {
+            FSWGrid = new Grid();
+            var window = new Window { Content = FSWGrid };
+            FSW = window;
+            FSWApp = window.AppWindow;
+            window.Closed += FullscreenWindowClosed;
+
+            var presenter = (OverlappedPresenter)FSWApp.Presenter;
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsMinimizable = false;
+            presenter.IsResizable = false;
+            FSWApp.IsShownInSwitchers = false;
+            FSWApp.Resize(new(1, 1));
+            FSWApp.Hide();
+
+            CustomizeFullScreenWindow?.Invoke(window, EventArgs.Empty);
         }
 
-        if (Content == null || FSW == null || FSWApp == null)
+        if (FSW != null)
+            FSWHwnd = WindowNative.GetWindowHandle(FSW);
+    }
+
+    static void FullscreenWindowClosed(object sender, WindowEventArgs args)
+    {
+        if (!ReferenceEquals(sender, FSW))
             return;
+
+        var oldGrid = FSWGrid;
+        FSW = null;
+        FSWApp = null;
+        FSWGrid = null;
+        if (FSCInUse is { previousPresenter: null } active)
+            active.LeaveFullScreen(oldGrid);
+    }
+
+    public void FullScreen() => IsFullScreen = true;
+    public void ExitFullScreen() => IsFullScreen = false;
+
+    internal bool IsFullscreenWindow(WindowId id) => ReferenceEquals(FSCInUse, this) &&
+        (previousPresenter != null ? Owner?.Id : FSWApp?.Id) == id;
+
+    void EnterFullScreen()
+    {
+        if (!IsLoaded || ReferenceEquals(FSCInUse, this))
+            return;
+
+        UpdateOwner();
+        if (Content is not UIElement content || Owner is not { } owner)
+        {
+            IsFullScreen = false;
+            return;
+        }
+
+        FSCInUse?.ExitFullScreen();
+        if (UseOwnerWindow)
+        {
+            FSCInUse = this;
+            previousPresenter = owner.Presenter;
+            FullScreenEntering?.Invoke(this, EventArgs.Empty);
+            owner.SetPresenter(AppWindowPresenterKind.FullScreen);
+            FullScreenEnter?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        EnsureFullscreenWindow();
+        if (FSW is not { } window || FSWApp is not { } app || FSWGrid is not { } grid)
+        {
+            IsFullScreen = false;
+            return;
+        }
 
         FSCInUse = this;
-        FullScreenEntering?.Invoke(this, new());
+        FullScreenEntering?.Invoke(this, EventArgs.Empty);
 
-        // Move FSW to current FSC before FullScreen to ensure right Screen?
-        var p = GetPosition();
-        if (Owner != null)
+        if (DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Nearest) is { } display)
         {
-            p.X += Owner.Position.X;
-            p.Y += Owner.Position.Y;
+            var bounds = display.OuterBounds;
+            app.Move(new PointInt32(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
         }
-        FSWApp.Move(p);
-        FSWApp.SetPresenter(AppWindowPresenterKind.FullScreen);
+        app.SetPresenter(AppWindowPresenterKind.FullScreen);
 
-        Owner?.Hide();
-
-        // Move Content from current FSC to FSW
-        UIElement content = (UIElement)Content;
         Content = null;
-        FSWGrid.DataContext = DataContext;
-        FSWGrid.Children.Add(content);
+        grid.DataContext = DataContext;
+        grid.Children.Add(content);
+        owner.Hide();
 
-        // WinUI bug: Activate will not SetForegroundWindow
-        FSW.Activate();
-        Task.Run(() =>
-        {
-            Thread.Sleep(100);
-            SetForegroundWindow(FSWHwnd);
-        });
-
-        FullScreenEnter?.Invoke(this, new());
+        app.IsShownInSwitchers = true;
+        window.Activate();
+        _ = FocusWindow(app, fullscreen: true);
+        FullScreenEnter?.Invoke(this, EventArgs.Empty);
     }
 
-    public void ExitFullScreen()
+    void LeaveFullScreen(Grid? closedWindowGrid = null)
     {
-        if (FSW == null || FSWApp == null || FSCInUse == null)
+        if (!ReferenceEquals(FSCInUse, this))
             return;
 
-        FullScreenExiting?.Invoke(this, new());
+        FullScreenExiting?.Invoke(this, EventArgs.Empty);
+        if (previousPresenter is { } presenter)
+        {
+            previousPresenter = null;
+            if (IsWindow(OwnerHwnd))
+                Owner.SetPresenter(presenter);
+            FSCInUse = null;
+            IsFullScreen = false;
+            FullScreenExit?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
-        // Move Content from FSW to FSCInuse
-        UIElement content = FSWGrid.Children[0];
-        FSWGrid.Children.Clear();
-        FSWGrid.DataContext = null;
-        FSCInUse.Content = content;
+        if ((closedWindowGrid ?? FSWGrid) is { } grid)
+        {
+            var content = grid.Children.Count == 0 ? null : grid.Children[0];
+            grid.Children.Clear();
+            grid.DataContext = null;
+            Content = content;
+        }
 
-        // Hide & Reset FSW
-        FSWApp.SetPresenter(AppWindowPresenterKind.Overlapped);
-        FSWApp.Resize(new(1, 1));
-        FSWApp.Hide();
+        if (FSWApp is { } app)
+        {
+            app.IsShownInSwitchers = false;
+            app.SetPresenter(AppWindowPresenterKind.Overlapped);
+            app.Resize(new(1, 1));
+            app.Hide();
+        }
 
         FSCInUse = null;
-
-        // WinUI bug: Activate will not SetForegroundWindow
-        Owner.Show();
-        Task.Run(() =>
+        IsFullScreen = false;
+        if (Owner is { } owner && IsWindow(OwnerHwnd))
         {
-            Thread.Sleep(100);
-            SetForegroundWindow(OwnerHwnd);
-        });
+            owner.Show();
+            _ = FocusWindow(owner, fullscreen: false);
+        }
 
-        FullScreenExit?.Invoke(this, new());
+        FullScreenExit?.Invoke(this, EventArgs.Empty);
+    }
+
+    async Task FocusWindow(AppWindow window, bool fullscreen)
+    {
+        await Task.Delay(100);
+        if (fullscreen ? ReferenceEquals(FSCInUse, this) && ReferenceEquals(FSWApp, window) :
+            FSCInUse == null && IsLoaded && ReferenceEquals(Owner, window))
+            SetForegroundWindow(Win32Interop.GetWindowFromWindowId(window.Id));
     }
 
     [DllImport("user32.dll")]
-    static extern void SetForegroundWindow(IntPtr hWnd);
-
-    private PointInt32 GetPosition()
-    {
-        PointInt32 p = new();
-        FrameworkElement parent = this;
-
-        do
-        {
-            p.X += (int)parent.ActualOffset.X;
-            p.Y += (int)parent.ActualOffset.Y;
-
-            if (parent.Parent != null && parent.Parent is FrameworkElement)
-                parent = (FrameworkElement)parent.Parent;
-            else
-                break;
-
-        } while (true);
-
-        return p;
-    }
-
-    delegate bool EnumThreadDelegate(IntPtr hWnd, IntPtr lParam);
+    static extern bool SetForegroundWindow(nint hwnd);
 
     [DllImport("user32.dll")]
-    static extern bool EnumThreadWindows(int dwThreadId, EnumThreadDelegate lpfn,
-        IntPtr lParam);
-
-    static IEnumerable<IntPtr> EnumerateProcessWindowHandles(int processId)
-    {
-        var handles = new List<IntPtr>();
-
-        foreach (ProcessThread thread in Process.GetProcessById(processId).Threads)
-            EnumThreadWindows(thread.Id,
-                (hWnd, lParam) => { handles.Add(hWnd); return true; }, IntPtr.Zero);
-
-        return handles;
-    }
+    static extern bool IsWindow(nint hwnd);
 }
 
 public interface IFullScreen

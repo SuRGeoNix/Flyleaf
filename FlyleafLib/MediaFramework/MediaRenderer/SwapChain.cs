@@ -53,8 +53,13 @@ public class SwapChain
     internal int RequestedHeight => controlHeight;
     readonly VideoOutput output;
     nint                currentMonitor;
+    nint                winUIDisplayHwnd;
+    internal nint DisplayHwnd => WinUIClbk == null ? ControlHwnd : winUIDisplayHwnd;
     Action<IDXGISwapChain2>
                         WinUIClbk;
+    bool                releaseWinUIReference;
+    (float X, float Y)  compositionScale = (1, 1);
+    (float X, float Y)  appliedCompositionScale = (1, 1);
     bool                isCornerRadiusEmpty = true;
     LogHandler          Log;
     Config.VideoConfig  ucfg;
@@ -100,15 +105,15 @@ public class SwapChain
         {
             if (!Disposed)
             {
-                if (ControlHwnd == hwnd && (output == null || WinUIClbk == null))
+                if (ControlHwnd == hwnd && WinUIClbk == null)
                     return;
 
                 DisposeLocal();
             }
 
             ControlHwnd = hwnd;
-            if (output != null)
-                WinUIClbk = null;
+            WinUIClbk = null;
+            winUIDisplayHwnd = 0;
 
             if (hwnd == 0)
                 return;
@@ -172,22 +177,34 @@ public class SwapChain
     }
 
     public void SetupWinUI(Action<IDXGISwapChain2> scClbkWinUI)
+        => SetupWinUI(scClbkWinUI, 0, releaseReference: output == null);
+
+    /// <summary>Attaches a composition swap chain. The callback owns each non-null reference it receives.
+    /// The window handle identifies the host display for a primary output.</summary>
+    public void SetupWinUI(Action<IDXGISwapChain2> callback, nint displayHwnd)
+        => SetupWinUI(callback, displayHwnd, releaseReference: false);
+
+    void SetupWinUI(Action<IDXGISwapChain2> callback, nint displayHwnd, bool releaseReference)
     {
         lock (Renderer.lockDevice)
         {
             if (!Disposed)
             {
-                if (WinUIClbk == scClbkWinUI)
+                if (WinUIClbk == callback && releaseWinUIReference == releaseReference)
+                {
+                    UpdateWinUIDisplay(displayHwnd);
                     return;
+                }
 
                 DisposeLocal();
             }
 
-            WinUIClbk = scClbkWinUI;
-            if (output != null)
-                ControlHwnd = 0;
+            WinUIClbk = callback;
+            releaseWinUIReference = releaseReference;
+            ControlHwnd = 0;
+            winUIDisplayHwnd = displayHwnd;
 
-            if (scClbkWinUI == null)
+            if (callback == null)
                 return;
 
             if (Renderer.Disposed && output == null)
@@ -205,6 +222,8 @@ public class SwapChain
             Disposed = false;
 
             CreateSwapChain();
+            appliedCompositionScale = (1, 1);
+            ApplyCompositionScale();
 
             SetupLocalHelper();
 
@@ -254,6 +273,9 @@ public class SwapChain
             DisposeLocal(rendererFrame);
             ControlHwnd = 0;
             WinUIClbk = null;
+            winUIDisplayHwnd = 0;
+            if (output == null)
+                compositionScale = (1, 1);
         }
     }
     internal void DisposeLocal(bool rendererFrame = true)
@@ -334,8 +356,8 @@ public class SwapChain
 
         if (sc != null)
         {
-            if (output == null)
-                sc.Release(); // Legacy primary callback owns the additional reference.
+            if (releaseWinUIReference)
+                sc.Release(); // Legacy callbacks leave this reference for the swap chain to release.
             sc.Dispose();
             sc = null;
         }
@@ -348,21 +370,46 @@ public class SwapChain
     }
 
     public void Resize(int width, int height)
+        => RequestSize(width, height);
+
+    /// <summary>Updates the WinUI back-buffer size in physical pixels and the panel's composition scale.</summary>
+    public void ResizeWinUI(int pixelWidth, int pixelHeight, float scaleX, float scaleY)
+    {
+        lock (Renderer.OutputSync)
+            if (WinUIClbk != null)
+                ResizeComposition(pixelWidth, pixelHeight, scaleX, scaleY);
+    }
+
+    internal bool ResizeComposition(int pixelWidth, int pixelHeight, float scaleX, float scaleY)
+    {
+        if (!(scaleX > 0) || !(scaleY > 0) || !float.IsFinite(scaleX) || !float.IsFinite(scaleY))
+            return false;
+
+        bool scaleChanged = compositionScale != (scaleX, scaleY);
+        compositionScale = (scaleX, scaleY);
+        if (WinUIClbk != null && (pixelWidth <= 0 || pixelHeight <= 0))
+            controlWidth = controlHeight = 0;
+        return RequestSize(pixelWidth, pixelHeight, scaleChanged);
+    }
+
+    bool RequestSize(int width, int height, bool scaleChanged = false)
     {   // Externally used when a WndProc hook is not available (e.g. WinUI)
         if (width <= 0 || height <= 0)
         {
+            bool wasPresenting = CanPresent;
             CanPresent = false;
-            return;
+            return wasPresenting || scaleChanged;
         }
 
         // Compare against the last request. The render thread may already have taken
         // a different size while its public dimensions still report the old size.
-        bool needsResize = !CanPresent || width != controlWidth || height != controlHeight;
+        bool needsResize = !CanPresent || width != controlWidth || height != controlHeight || scaleChanged;
         controlWidth = width;
         controlHeight = height;
         CanPresent = true;
         if (needsResize && output == null)
             Renderer.VPRequest(VPRequestType.Resize);
+        return needsResize;
     }
 
     public Result Present()
@@ -371,12 +418,13 @@ public class SwapChain
     public Result Present(uint syncInterval, PresentFlags flags)
         => sc.Present(syncInterval, flags);
 
-    internal void SetCompositionScale(float x, float y)
+    internal void ApplyCompositionScale(bool force = false)
     {
-        if (WinUIClbk == null)
+        if (WinUIClbk == null || (!force && appliedCompositionScale == compositionScale))
             return;
         using var chain = sc.QueryInterface<IDXGISwapChain2>();
-        chain.MatrixTransform = System.Numerics.Matrix3x2.CreateScale(1 / x, 1 / y);
+        chain.MatrixTransform = System.Numerics.Matrix3x2.CreateScale(1 / compositionScale.X, 1 / compositionScale.Y);
+        appliedCompositionScale = compositionScale;
     }
 
     internal void SetSize()
@@ -386,6 +434,12 @@ public class SwapChain
         if (output == null)
             Renderer.UpdateSize(width, height);
 
+        if (WinUIClbk != null && bb?.Description is { } size && size.Width == width && size.Height == height)
+        {
+            ApplyCompositionScale();
+            return;
+        }
+
         if (!isCornerRadiusEmpty && dcClip != null)
         {
             dcClip.SetRight (width);
@@ -394,7 +448,7 @@ public class SwapChain
         }
 
         ReleaseBackBuffer();
-        sc.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None).CheckError();
+        ResizeBuffers((uint)width, (uint)height, Format.Unknown);
         AcquireBackBuffer();
     }
 
@@ -461,6 +515,7 @@ public class SwapChain
     void ResizeBuffers(uint width, uint height, Format format)
     {
         sc.ResizeBuffers(0, width, height, format, SwapChainFlags.None).CheckError();
+        ApplyCompositionScale(force: true);
         if (format != Format.Unknown)
             ActiveFormat = format;
     }
@@ -613,19 +668,32 @@ public class SwapChain
         }
     }
 
+    /// <summary>Refreshes the display profile for the window hosting a primary WinUI panel.</summary>
+    public void UpdateWinUIDisplay(nint displayHwnd, bool force = false)
+    {
+        lock (Renderer.lockDevice)
+        {
+            if (WinUIClbk == null || output != null)
+                return;
+
+            force |= winUIDisplayHwnd != displayHwnd;
+            winUIDisplayHwnd = displayHwnd;
+            if (!Disposed && !Renderer.Disposed && displayHwnd != 0)
+                UpdateDisplay(force);
+        }
+    }
+
     void UpdateDisplay(bool force = true)
     {
-        if (!force && ControlHwnd != 0)
+        nint hwnd = DisplayHwnd;
+        if (hwnd != 0)
         {
-            nint monitor = MonitorFromWindow(ControlHwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
-            if (monitor == currentMonitor)
+            nint monitor = MonitorFromWindow(hwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
+            if (!force && monitor == currentMonitor)
                 return;
 
             currentMonitor = monitor;
         }
-        else if (ControlHwnd != 0)
-            currentMonitor = MonitorFromWindow(ControlHwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
-
         Renderer.UpdateDisplay();
     }
 
