@@ -165,7 +165,11 @@ public unsafe partial class Demuxer : RunThreadBase
                             queryParams;
     byte[]                  queryCachedBytes;
 
-    public Demuxer(DemuxerConfig config, MediaType type = MediaType.Video, int uniqueId = -1, bool useAVSPackets = true) : base(uniqueId)
+    public Demuxer(DemuxerConfig config, MediaType type = MediaType.Video, int uniqueId = -1, bool useAVSPackets = true)
+        : this(config, type, uniqueId, useAVSPackets, synchronizeCollections: true) { }
+
+    internal Demuxer(DemuxerConfig config, MediaType type, int uniqueId, bool useAVSPackets, bool synchronizeCollections)
+        : base(uniqueId)
     {
         Config          = config;
         Type            = type;
@@ -183,16 +187,17 @@ public unsafe partial class Demuxer : RunThreadBase
         string typeStr = Type == MediaType.Video ? "Main" : Type.ToString();
         threadName = $"Demuxer: {typeStr,5}";
 
-        UIInvokeIfRequired(() =>
-        {
-            BindingOperations.EnableCollectionSynchronization(Programs,         lockStreams);
-            BindingOperations.EnableCollectionSynchronization(AudioStreams,     lockStreams);
-            BindingOperations.EnableCollectionSynchronization(VideoStreams,     lockStreams);
-            BindingOperations.EnableCollectionSynchronization(SubtitlesStreams, lockStreams);
-            BindingOperations.EnableCollectionSynchronization(DataStreams,      lockStreams);
+        if (synchronizeCollections)
+            UIInvokeIfRequired(() =>
+            {
+                BindingOperations.EnableCollectionSynchronization(Programs,         lockStreams);
+                BindingOperations.EnableCollectionSynchronization(AudioStreams,     lockStreams);
+                BindingOperations.EnableCollectionSynchronization(VideoStreams,     lockStreams);
+                BindingOperations.EnableCollectionSynchronization(SubtitlesStreams, lockStreams);
+                BindingOperations.EnableCollectionSynchronization(DataStreams,      lockStreams);
 
-            BindingOperations.EnableCollectionSynchronization(Chapters,         lockStreams);
-        });
+                BindingOperations.EnableCollectionSynchronization(Chapters,         lockStreams);
+            });
 
         ioopen = IOOpen;
     }

@@ -67,10 +67,13 @@ public unsafe class VideoDecoder : DecoderBase
         getHWformat = new(GetFormat);
 
         if (createRenderer)
-        {
-            Renderer= new(this, UniqueId, player);
-            Frames  = Renderer.Frames;
-        }
+            InitializeRenderer(player);
+    }
+
+    internal void InitializeRenderer(Player player = null)
+    {
+        Renderer = new(this, UniqueId, player);
+        Frames   = Renderer.Frames;
     }
 
     #region Video Acceleration (Should be disposed seperately)

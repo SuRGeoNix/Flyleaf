@@ -153,10 +153,10 @@ public unsafe partial class DecoderContext : PluginHandler
     LogHandler Log;
     internal bool shouldDispose; // never gets false after dispose (TBR: if we can re-use it)
     public DecoderContext(Config config = null, int uniqueId = -1, bool enableDecoding = true, Player player = null)
-        : this(config, uniqueId, enableDecoding, player, true) { }
+        : this(config, uniqueId, enableDecoding, player, forVideoPreview: false) { }
 
-    DecoderContext(Config config, int uniqueId, bool enableDecoding, Player player, bool loadPlugins)
-        : base(config, uniqueId, loadPlugins)
+    DecoderContext(Config config, int uniqueId, bool enableDecoding, Player player, bool forVideoPreview)
+        : base(config, uniqueId, loadPlugins: !forVideoPreview)
     {
         Log                 = new(("[#" + UniqueId + "]").PadRight(8, ' ') + " [DecoderContext] ");
         Playlist.decoder    = this;
@@ -165,14 +165,15 @@ public unsafe partial class DecoderContext : PluginHandler
 
         EnableDecoding      = enableDecoding;
 
-        AudioDemuxer        = new(Config.Demuxer, MediaType.Audio, UniqueId, EnableDecoding);
-        VideoDemuxer        = new(Config.Demuxer, MediaType.Video, UniqueId, EnableDecoding);
-        SubtitlesDemuxer    = new(Config.Demuxer, MediaType.Subs,  UniqueId, EnableDecoding);
-        DataDemuxer         = new(Config.Demuxer, MediaType.Data, UniqueId, EnableDecoding);
+        // Offscreen previews never bind their stream lists to the UI.
+        AudioDemuxer        = new(Config.Demuxer, MediaType.Audio, UniqueId, EnableDecoding, !forVideoPreview);
+        VideoDemuxer        = new(Config.Demuxer, MediaType.Video, UniqueId, EnableDecoding, !forVideoPreview);
+        SubtitlesDemuxer    = new(Config.Demuxer, MediaType.Subs,  UniqueId, EnableDecoding, !forVideoPreview);
+        DataDemuxer         = new(Config.Demuxer, MediaType.Data, UniqueId, EnableDecoding, !forVideoPreview);
 
         Recorder            = new(UniqueId);
 
-        VideoDecoder        = new(Config, UniqueId, EnableDecoding && player?.Usage != Usage.Audio, player);
+        VideoDecoder        = new(Config, UniqueId, !forVideoPreview && EnableDecoding && player?.Usage != Usage.Audio, player);
         AudioDecoder        = new(Config, UniqueId, VideoDecoder);
         SubtitlesDecoder    = new(Config, UniqueId);
         if (player != null)
@@ -512,6 +513,7 @@ public unsafe partial class DecoderContext : PluginHandler
 
     private void Stop(bool reuseRenderer)
     {
+        CancelVideoPreviewWarmup();
         bool hadVideo = !VideoDecoder.Disposed;
         Interrupt = true;
 

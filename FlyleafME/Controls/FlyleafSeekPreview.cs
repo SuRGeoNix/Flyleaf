@@ -12,11 +12,31 @@ namespace Flyleaf.Controls.WPF;
 
 internal sealed class FlyleafSeekPreview
 {
-    const int CacheCapacity = 40, CacheByteLimit = 12 * 1024 * 1024, IdleMilliseconds = 60_000;
+    const int CacheCapacity = 40, CacheByteLimit = 12 * 1024 * 1024;
+    const int NetworkOpenMilliseconds = 40_000, NetworkFrameMilliseconds = 3_000, NetworkFailureLimit = 3;
     const long MinimumLiveWindow = 45 * TimeSpan.TicksPerSecond;
 
+    // FlyleafME can also run with FlyleafLib versions that predate preview warm-up.
+    static readonly Func<DecoderContext, int, IDisposable>? enableWarmup = typeof(DecoderContext)
+        .GetMethod(nameof(DecoderContext.EnableVideoPreviewWarmup), [typeof(int)])
+        ?.CreateDelegate<Func<DecoderContext, int, IDisposable>>();
+    static readonly Func<DecoderContext, VideoStream, bool, CancellationToken, Task<DecoderContext?>>? takeWarmup = typeof(DecoderContext)
+        .GetMethod(nameof(DecoderContext.TakeWarmedVideoPreviewAsync), [typeof(VideoStream), typeof(bool), typeof(CancellationToken)])
+        ?.CreateDelegate<Func<DecoderContext, VideoStream, bool, CancellationToken, Task<DecoderContext?>>>();
+    static readonly Action<DecoderContext, VideoStream>? discardWarmup = typeof(DecoderContext)
+        .GetMethod(nameof(DecoderContext.DiscardWarmedVideoPreview), [typeof(VideoStream)])
+        ?.CreateDelegate<Action<DecoderContext, VideoStream>>();
+    static readonly Func<DecoderContext, int, bool, CancellationToken, bool>? selectPreviewStream = typeof(DecoderContext)
+        .GetMethod(nameof(DecoderContext.TrySelectVideoPreviewStream), [typeof(int), typeof(bool), typeof(CancellationToken)])
+        ?.CreateDelegate<Func<DecoderContext, int, bool, CancellationToken, bool>>();
+
     sealed record Source(DemuxerInput Input, DemuxerInput? SmallerInput, InputType Type,
-        int StreamIndex, long Duration, Config.DemuxerConfig DemuxerConfig, Demuxer? LiveDemuxer);
+        DecoderContext Playback, VideoStream Stream, Config.DemuxerConfig DemuxerConfig, Demuxer? LiveDemuxer)
+    {
+        internal long Duration { get; } = Stream.Demuxer.Duration;
+        // The demuxer rebuilds this map on input open and keeps it across track switches.
+        internal Dictionary<int, StreamBase> InputStreams { get; } = Stream.Demuxer.AVStreamToStream;
+    }
     readonly record struct FrameKey(bool Accurate, long Bucket, (uint Width, uint Height) Size);
     readonly record struct FrameRequest(FrameKey Key, long Time);
 
@@ -32,7 +52,7 @@ internal sealed class FlyleafSeekPreview
     FrameRequest? latest;
     FrameKey? attempted;
     long? shownTime;
-    long nextRequestAt, settleAt, idleAt;
+    long nextRequestAt, settleAt;
     int failures, cacheBytes;
     bool busy, unavailable;
 
@@ -42,6 +62,9 @@ internal sealed class FlyleafSeekPreview
         timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
         timer.Tick += Process;
     }
+
+    internal static IDisposable? EnableWarmup(DecoderContext playback)
+        => enableWarmup?.Invoke(playback, NetworkOpenMilliseconds);
 
     internal void UpdateSource(Player? player, FlyleafSeekPreviewInputTypes types = FlyleafSeekPreviewInputTypes.None)
     {
@@ -64,7 +87,7 @@ internal sealed class FlyleafSeekPreview
         attempted = null;
         unavailable = false;
         failures = 0;
-        idleAt = nextRequestAt = 0;
+        nextRequestAt = 0;
         cache.Clear();
         cacheOrder.Clear();
         cacheBytes = 0;
@@ -104,7 +127,6 @@ internal sealed class FlyleafSeekPreview
         if (latest == null || (accurate && latest.Value.Key != key))
             settleAt = now + (accurate ? 170 : 100);
         latest = new(key, time);
-        idleAt = now + IdleMilliseconds;
 
         if (cache.TryGetValue(key, out var image))
             Publish(image, time);
@@ -118,6 +140,8 @@ internal sealed class FlyleafSeekPreview
     {
         latest = null;
         attempted = null;
+        if (source is { Type: not InputType.File })
+            failures = 0;
         if (interrupt)
             operation?.Cancel();
         Publish(null);
@@ -133,7 +157,27 @@ internal sealed class FlyleafSeekPreview
     static bool IsNearby(Source source, long previous, long current)
         => Math.Abs(previous - current) <= Math.Max(3 * TimeSpan.TicksPerSecond, source.Duration / 80);
 
-    bool HasRequest => !unavailable && latest is { } request && attempted != request.Key && !cache.ContainsKey(request.Key);
+    bool HasRequest => !unavailable && latest is { } request && attempted != request.Key &&
+        !cache.ContainsKey(request.Key) && (source?.Type == InputType.File || failures < NetworkFailureLimit);
+
+    // Warm up an on-demand network decoder while the pointer is still moving.
+    long RequestAt => decoder == null && source is { Type: not InputType.File, LiveDemuxer: null }
+        ? nextRequestAt : Math.Max(nextRequestAt, settleAt);
+
+    bool ShouldDisposeDecoder(DecoderContext context)
+    {
+        if (unavailable || source is not { } current || decoderSource is not { } previous)
+            return true;
+        if (ReferenceEquals(previous, current))
+            return false;
+        if (selectPreviewStream == null || !ReferenceEquals(previous.InputStreams, current.InputStreams) ||
+            !ReferenceEquals(previous.LiveDemuxer, current.LiveDemuxer))
+            return true;
+
+        // An external low-resolution input might not contain the new playback track.
+        return previous.SmallerInput is { } smaller &&
+            (context.VideoDemuxer.Url == smaller.Url || context.VideoDemuxer.Url == smaller.UrlFallback);
+    }
 
     void Schedule()
     {
@@ -143,10 +187,10 @@ internal sealed class FlyleafSeekPreview
 
         long now = Environment.TickCount64;
         long wakeAt = long.MaxValue;
-        if (decoder != null)
-            wakeAt = ReferenceEquals(decoderSource, source) && !unavailable ? idleAt : now;
+        if (decoder != null && ShouldDisposeDecoder(decoder))
+            wakeAt = now;
         if (HasRequest)
-            wakeAt = Math.Min(wakeAt, Math.Max(nextRequestAt, settleAt));
+            wakeAt = Math.Min(wakeAt, RequestAt);
         if (wakeAt == long.MaxValue)
             return;
 
@@ -160,38 +204,65 @@ internal sealed class FlyleafSeekPreview
         busy = true;
         try
         {
-            var now = Environment.TickCount64;
-            if (decoder is { } old && (!ReferenceEquals(decoderSource, source) || unavailable || now >= idleAt))
-            {
-                decoder = null;
-                decoderSource = null;
-                await Task.Run(old.Dispose);
-            }
+            if (decoder is { } old && ShouldDisposeDecoder(old))
+                await DisposeDecoder(old);
 
             if (source is not { } current || latest is not { } request || !HasRequest ||
-                Environment.TickCount64 < Math.Max(nextRequestAt, settleAt))
+                Environment.TickCount64 < RequestAt)
                 return;
 
-            attempted = request.Key;
-            nextRequestAt = Environment.TickCount64 + (current.Type == InputType.File ? 125 : 275);
-            var context = decoder;
             using var cancellation = new CancellationTokenSource();
             operation = cancellation;
             try
             {
-                var result = await Task.Run(() => Decode(current, context, request, cancellation.Token));
-                decoder = result.Context;
-                decoderSource = current;
+                var context = decoder;
+                if (context is { } existing && !ReferenceEquals(decoderSource, current))
+                {
+                    if (await Task.Run(() => TrySelectTrack(current, existing, cancellation.Token)))
+                        decoderSource = current;
+                    else if (!cancellation.IsCancellationRequested)
+                    {
+                        await DisposeDecoder(existing);
+                        context = null;
+                    }
+
+                    if (!ReferenceEquals(source, current) || cancellation.IsCancellationRequested ||
+                        latest is not { } pending || !HasRequest || Environment.TickCount64 < RequestAt)
+                        return;
+                    request = pending;
+                }
+
+                if (context == null || (current.LiveDemuxer != null && !context.VideoDemuxer.ContainsHLSLiveSegment(request.Time)))
+                {
+                    if (context != null)
+                        await DisposeDecoder(context);
+                    if (cancellation.IsCancellationRequested || latest == null)
+                        return;
+
+                    decoder = context = await Task.Run(() => Open(current, cancellation.Token));
+                    decoderSource = current;
+                    if (!ReferenceEquals(source, current) || cancellation.IsCancellationRequested)
+                        return;
+                    if (context == null)
+                    {
+                        RequestFailed(current, request, opening: true);
+                        return;
+                    }
+
+                    if (latest is not { } pending || !HasRequest || Environment.TickCount64 < RequestAt)
+                        return;
+                    request = pending;
+                }
+
+                attempted = request.Key;
+                nextRequestAt = Environment.TickCount64 + (current.Type == InputType.File ? 125 : 275);
+                var image = await Task.Run(() => Decode(current, context, request, cancellation.Token));
                 if (!ReferenceEquals(source, current) || cancellation.IsCancellationRequested)
                     return;
 
-                idleAt = Environment.TickCount64 + IdleMilliseconds;
-                if (result.Image is not { } image)
+                if (image == null)
                 {
-                    if (current.LiveDemuxer == null && (decoder == null || (!request.Key.Accurate && ++failures >= 2)))
-                        unavailable = true;
-                    if (unavailable || latest?.Key == request.Key)
-                        Publish(null);
+                    RequestFailed(current, request, opening: false);
                     return;
                 }
 
@@ -209,17 +280,55 @@ internal sealed class FlyleafSeekPreview
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Seek preview worker failed ({ex.GetType().Name})");
-            if (ReferenceEquals(decoderSource, source))
-            {
-                unavailable = true;
-                Publish(null);
-            }
         }
         finally
         {
             busy = false;
             Schedule();
         }
+    }
+
+    Task DisposeDecoder(DecoderContext old)
+    {
+        decoder = null;
+        decoderSource = null;
+        return Task.Run(old.Dispose);
+    }
+
+    static bool TrySelectTrack(Source source, DecoderContext context, CancellationToken cancellation)
+    {
+        try
+        {
+            return selectPreviewStream?.Invoke(context, source.Stream.StreamIndex, source.LiveDemuxer != null, cancellation) == true;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Seek preview track switch failed ({ex.GetType().Name})");
+            return false;
+        }
+    }
+
+    void RequestFailed(Source current, FrameRequest request, bool opening)
+    {
+        if (current.Type == InputType.File)
+        {
+            if (opening)
+            {
+                attempted = request.Key;
+                nextRequestAt = Environment.TickCount64 + 125;
+            }
+            if (current.LiveDemuxer == null && (opening || (!request.Key.Accurate && ++failures >= 2)))
+                unavailable = true;
+        }
+        else if (latest != null)
+        {
+            failures++;
+            nextRequestAt = Environment.TickCount64 + 1000 * Math.Min(failures, 2);
+            attempted = null;
+        }
+
+        if (unavailable || latest?.Key == request.Key)
+            Publish(null);
     }
 
     void CacheImage(FrameKey key, BitmapSource image)
@@ -237,51 +346,67 @@ internal sealed class FlyleafSeekPreview
         cacheBytes += bytes;
     }
 
-    static (DecoderContext? Context, BitmapSource? Image) Decode(Source source, DecoderContext? context,
-        FrameRequest request, CancellationToken cancellation)
+    static async Task<DecoderContext?> Open(Source source, CancellationToken cancellation)
+    {
+        if (source.SmallerInput is { } smaller && OpenInput(smaller, -1, 2500) is { } context)
+        {
+            if (Math.Abs(context.VideoDemuxer.Duration - source.Duration) <= 2 * TimeSpan.TicksPerSecond)
+            {
+                discardWarmup?.Invoke(source.Playback, source.Stream);
+                return context;
+            }
+
+            context.Dispose();
+        }
+        if (source.Type == InputType.Web && takeWarmup != null)
+        {
+            try
+            {
+                var warmed = await takeWarmup(source.Playback, source.Stream, source.LiveDemuxer != null, cancellation)
+                    .ConfigureAwait(false);
+                if (warmed != null)
+                    return warmed;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Warmed seek preview failed ({ex.GetType().Name})");
+            }
+        }
+        return OpenInput(source.Input, source.Stream.StreamIndex, source.Type == InputType.File ? 1500 : NetworkOpenMilliseconds);
+
+        DecoderContext? OpenInput(DemuxerInput input, int streamIndex, int timeoutMilliseconds)
+        {
+            try
+            {
+                using var open = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                open.CancelAfter(timeoutMilliseconds);
+                return source.LiveDemuxer != null
+                    ? DecoderContext.OpenHLSLiveVideoPreview(input, source.Type, streamIndex, source.DemuxerConfig, open.Token)
+                    : DecoderContext.OpenVideoPreview(input, source.Type, streamIndex, source.DemuxerConfig, open.Token);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Seek preview open failed ({ex.GetType().Name})");
+                return null;
+            }
+        }
+    }
+
+    static BitmapSource? Decode(Source source, DecoderContext context, FrameRequest request, CancellationToken cancellation)
     {
         try
         {
-            bool live = source.LiveDemuxer != null;
-            if (live && context != null && !context.VideoDemuxer.ContainsHLSLiveSegment(request.Time))
-            {
-                var old = context;
-                context = null;
-                old.Dispose();
-            }
-
-            if (context == null)
-            {
-                using var open = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                open.CancelAfter(source.Type == InputType.File ? 1500 : 2500);
-                if (source.SmallerInput != null)
-                {
-                    context = DecoderContext.OpenVideoPreview(source.SmallerInput, source.Type, -1, source.DemuxerConfig, open.Token);
-                    if (context != null && Math.Abs(context.VideoDemuxer.Duration - source.Duration) > 2 * TimeSpan.TicksPerSecond)
-                    {
-                        context.Dispose();
-                        context = null;
-                    }
-                }
-                context ??= live
-                    ? DecoderContext.OpenHLSLiveVideoPreview(source.Input, source.Type, source.StreamIndex, source.DemuxerConfig, open.Token)
-                    : DecoderContext.OpenVideoPreview(source.Input, source.Type, source.StreamIndex, source.DemuxerConfig, open.Token);
-            }
-            if (context == null || cancellation.IsCancellationRequested)
-                return (context, null);
-
             using var seek = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            seek.CancelAfter(source.Type == InputType.File ? 450 : 800);
+            seek.CancelAfter(source.Type == InputType.File ? 450 : NetworkFrameMilliseconds);
             var (width, height) = request.Key.Size;
-            var image = live
+            return source.LiveDemuxer != null
                 ? context.GetHLSLiveVideoPreviewFrame(request.Time, width, height, seek.Token)
                 : context.GetVideoPreviewFrame(request.Time, request.Key.Accurate, width, height, seek.Token)?.Image;
-            return (context, image);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Seek preview failed ({ex.GetType().Name})");
-            return (context, null);
+            return null;
         }
     }
 
@@ -341,7 +466,7 @@ internal sealed class FlyleafSeekPreview
 
         var demuxerConfig = player.Config.Demuxer.Clone();
         demuxerConfig.ExtraHTTPQueryParamsToUnderlying = CopyOptions(demuxerConfig.ExtraHTTPQueryParamsToUnderlying) ?? [];
-        return new(CopyInput(input), smaller, type, stream.StreamIndex, stream.Demuxer.Duration, demuxerConfig,
+        return new(CopyInput(input), smaller, type, player.decoder, stream, demuxerConfig,
             live ? stream.Demuxer : null);
     }
 

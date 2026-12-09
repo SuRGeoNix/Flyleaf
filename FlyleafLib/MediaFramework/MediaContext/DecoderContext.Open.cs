@@ -155,6 +155,9 @@ public partial class DecoderContext
             return;
         }
 
+        if (!args.Success)
+            CancelVideoPreviewWarmup();
+
         //VideoDecoder.Renderer?.ClearScreen();
         if (CanInfo) Log.Info($"[OpenPlaylistItem] {(args.OldItem != null ? args.OldItem.Title : "None")} => {(args.Item != null ? args.Item.Title : "None")}{(!args.Success ? " [Error: " + args.Error  + "]": "")}");
         OpenPlaylistItemCompleted?.Invoke(this, args);
@@ -237,6 +240,8 @@ public partial class DecoderContext
         ClosedVideoStream = null;
 
         if (CanInfo) Log.Info($"[OpenExternalVideoStream] {(args.OldExtStream != null ? args.OldExtStream.Url : "None")} => {(args.ExtStream != null ? args.ExtStream.Url : "None")}{(!args.Success ? " [Error: " + args.Error  + "]": "")}");
+        if (!args.Success)
+            CancelVideoPreviewWarmup();
         OpenExternalVideoStreamCompleted?.Invoke(this, args);
     }
     private void OnOpenExternalSubtitlesStreamCompleted(OpenExternalSubtitlesStreamCompletedArgs args = null)
@@ -989,7 +994,23 @@ public partial class DecoderContext
                     options["cookies"] = cookies;
             }
 
-            return demuxer.Open(url, stream, options);
+            var warmup = player != null && ReferenceEquals(demuxer, VideoDemuxer)
+                ? StartVideoPreviewWarmup(demuxerInput, url, stream, options) : null;
+            if (warmup == null)
+                return demuxer.Open(url, stream, options);
+
+            bool opened = false;
+            try
+            {
+                var openError = demuxer.Open(url, stream, options);
+                opened = openError == null;
+                return openError;
+            }
+            finally
+            {
+                if (!warmup.CompleteMainOpen() || !opened)
+                    CancelVideoPreviewWarmup(warmup);
+            }
         }
 
         try
@@ -1072,6 +1093,7 @@ public partial class DecoderContext
     }
     public void CloseVideo()
     {
+        CancelVideoPreviewWarmup();
         bool hadVideo = !VideoDecoder.Disposed;
         ClosedVideoStream = new Tuple<ExternalVideoStream, int>(Playlist.Selected.ExternalVideoStream, VideoStream != null ? VideoStream.StreamIndex : -1);
 

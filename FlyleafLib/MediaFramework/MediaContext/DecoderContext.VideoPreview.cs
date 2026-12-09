@@ -32,6 +32,17 @@ public unsafe partial class DecoderContext
             (hlsLive && streamIndex < 0))
             return null;
 
+        var preview = PrepareVideoPreview(inputType, demuxerConfig,
+            context => context.OpenDemuxerInput(context.VideoDemuxer, input), cancellationToken);
+        return preview == null ? null : FinishVideoPreviewOpen(preview, streamIndex, hlsLive, cancellationToken);
+    }
+
+    static DecoderContext PrepareVideoPreview(InputType inputType, Config.DemuxerConfig demuxerConfig,
+        Func<DecoderContext, string> openDemuxer, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return null;
+
         var config = new Config(forVideoPreview: true) { Demuxer = demuxerConfig?.Clone() ?? new() };
         config.Demuxer.config = config;
         config.Demuxer.AllowInterrupts = true;
@@ -42,7 +53,7 @@ public unsafe partial class DecoderContext
         config.Video.MaxFrames = 1;
         config.Video.DecoderThreads = Math.Min(2, Environment.ProcessorCount);
 
-        var preview = new DecoderContext(config, -1, true, null, loadPlugins: false)
+        var preview = new DecoderContext(config, -1, true, null, forVideoPreview: true)
         {
             AudioEnabled = false,
             SubtitlesEnabled = false,
@@ -55,33 +66,13 @@ public unsafe partial class DecoderContext
             preview.Playlist.InputType = inputType;
             var demuxer = preview.VideoDemuxer;
             demuxer.Interrupter.OperationCancellation = cancellationToken;
-            if (preview.OpenDemuxerInput(demuxer, input) != null || cancellationToken.IsCancellationRequested ||
-                demuxer.IsLive != hlsLive || (hlsLive ? demuxer.Name != "hls" : demuxer.Duration <= 0))
+            if (openDemuxer(preview) != null || cancellationToken.IsCancellationRequested || demuxer.VideoStreams.Count == 0)
                 return null;
 
             bool adaptive = demuxer.Name is "hls" or "dash";
-            if (inputType == InputType.Web && !adaptive && demuxer.FormatContext->pb != null &&
-                demuxer.FormatContext->pb->seekable == 0)
-                return null;
-
-            int preferredHeight = config.Video.MaxVerticalResolution;
-            var stream = demuxer.VideoStreams.FirstOrDefault(s => s.StreamIndex == streamIndex);
-            if ((hlsLive || !adaptive && streamIndex >= 0) && stream == null)
-                return null;
-
-            if (!hlsLive && adaptive && stream != null && stream.Height > preferredHeight && stream.Width > 0)
-            {
-                double ratio = (double)stream.Width / stream.Height;
-                stream = demuxer.VideoStreams
-                    .Where(s => s.Height > 0 && s.Height <= preferredHeight &&
-                        Math.Abs((double)s.Width / s.Height - ratio) < 0.05)
-                    .MaxBy(s => s.Height) ?? stream;
-            }
-            stream ??= demuxer.VideoStreams.Where(s => s.Height > 0 && s.Height <= preferredHeight).MaxBy(s => s.Height)
-                ?? demuxer.VideoStreams.FirstOrDefault();
-
-            opened = stream != null && preview.Open(stream, defaultAudio: false).Success &&
-                (!hlsLive || demuxer.IsHLSLive) && !cancellationToken.IsCancellationRequested;
+            opened = (demuxer.IsLive ? demuxer.Name == "hls" : demuxer.Duration > 0) &&
+                (inputType != InputType.Web || adaptive || demuxer.FormatContext->pb == null ||
+                    demuxer.FormatContext->pb->seekable != 0);
             return opened ? preview : null;
         }
         finally
@@ -89,6 +80,68 @@ public unsafe partial class DecoderContext
             preview.VideoDemuxer.Interrupter.OperationCancellation = default;
             if (!opened)
                 preview.Dispose();
+        }
+    }
+
+    static DecoderContext FinishVideoPreviewOpen(DecoderContext preview, int streamIndex, bool hlsLive,
+        CancellationToken cancellationToken)
+    {
+        bool opened = false;
+        try
+        {
+            opened = preview.TrySelectVideoPreviewStream(streamIndex, hlsLive, cancellationToken);
+            return opened ? preview : null;
+        }
+        finally
+        {
+            if (!opened)
+                preview.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Selects a video stream on an existing preview demuxer. Serialize this call with frame requests and disposal.
+    /// </summary>
+    public bool TrySelectVideoPreviewStream(int streamIndex, bool hlsLive, CancellationToken cancellationToken = default)
+    {
+        var demuxer = VideoDemuxer;
+        if (player != null || demuxer.Disposed || demuxer.IsRunning || VideoDecoder.IsRunning ||
+            cancellationToken.IsCancellationRequested || demuxer.IsLive != hlsLive)
+            return false;
+
+        bool adaptive = demuxer.Name is "hls" or "dash";
+        int preferredHeight = Config.Video.MaxVerticalResolution;
+        var stream = demuxer.VideoStreams.FirstOrDefault(s => s.StreamIndex == streamIndex);
+        if ((hlsLive || !adaptive && streamIndex >= 0) && stream == null)
+            return false;
+
+        if (!hlsLive && adaptive && stream != null && stream.Height > preferredHeight && stream.Width > 0)
+        {
+            double ratio = (double)stream.Width / stream.Height;
+            stream = demuxer.VideoStreams
+                .Where(s => s.Height > 0 && s.Height <= preferredHeight &&
+                    Math.Abs((double)s.Width / s.Height - ratio) < 0.05)
+                .MaxBy(s => s.Height) ?? stream;
+        }
+        stream ??= demuxer.VideoStreams.Where(s => s.Height > 0 && s.Height <= preferredHeight).MaxBy(s => s.Height)
+            ?? demuxer.VideoStreams.FirstOrDefault();
+
+        if (stream == null || cancellationToken.IsCancellationRequested)
+            return false;
+        if (ReferenceEquals(stream, VideoStream))
+            return !hlsLive || demuxer.IsHLSLive;
+
+        try
+        {
+            demuxer.Interrupter.OperationCancellation = cancellationToken;
+            if (VideoDecoder.Renderer == null)
+                VideoDecoder.InitializeRenderer();
+            return Open(stream, defaultAudio: false).Success &&
+                (!hlsLive || demuxer.IsHLSLive) && !cancellationToken.IsCancellationRequested;
+        }
+        finally
+        {
+            demuxer.Interrupter.OperationCancellation = default;
         }
     }
 

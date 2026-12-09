@@ -113,6 +113,7 @@ public class FlyleafSeekBar : FrameworkElement
     FrameworkElement? previewViewport;
     Size previewBounds;
     FlyleafSeekPreview? thumbnail;
+    IDisposable? previewWarmup;
     double previewX;
 
     public FlyleafSeekBar()
@@ -143,7 +144,6 @@ public class FlyleafSeekBar : FrameworkElement
         {
             if (IsVisible) return;
             HidePreview();
-            thumbnail?.UpdateSource(null);
         };
     }
 
@@ -165,6 +165,7 @@ public class FlyleafSeekBar : FrameworkElement
         seekBar.thumbnail?.Hide(interrupt: true);
         if (seekBar.SeekPreview == FlyleafSeekPreviewMode.Disabled || e.Property == SeekPreviewInputTypesProperty)
             seekBar.thumbnail?.UpdateSource(null);
+        seekBar.UpdatePreviewWarmup(seekBar.Player);
         seekBar.RefreshOpenPreview();
     }
 
@@ -191,14 +192,33 @@ public class FlyleafSeekBar : FrameworkElement
         DetachPlayer(player);
         player.PropertyChanged += Player_PropertyChanged;
         player.Video.PropertyChanged += Video_PropertyChanged;
+        UpdatePreviewWarmup(player);
         InvalidateVisual();
     }
 
     void DetachPlayer(Player? player)
     {
+        previewWarmup?.Dispose();
+        previewWarmup = null;
         if (player == null) return;
         player.PropertyChanged -= Player_PropertyChanged;
         player.Video.PropertyChanged -= Video_PropertyChanged;
+    }
+
+    void UpdatePreviewWarmup(Player? player)
+    {
+        const FlyleafSeekPreviewInputTypes web = FlyleafSeekPreviewInputTypes.Web | FlyleafSeekPreviewInputTypes.Live;
+        // The demuxer only knows whether an HTTP input is live after opening it.
+        if (IsLoaded && player is { IsDisposed: false } && SeekPreview != FlyleafSeekPreviewMode.Disabled &&
+            (SeekPreviewInputTypes & web) == web)
+        {
+            previewWarmup ??= FlyleafSeekPreview.EnableWarmup(player.decoder);
+        }
+        else
+        {
+            previewWarmup?.Dispose();
+            previewWarmup = null;
+        }
     }
 
     void Player_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -230,8 +250,10 @@ public class FlyleafSeekBar : FrameworkElement
             Dispatcher.BeginInvoke(() => RefreshPreview(player));
             return;
         }
-        if (!IsLoaded || !IsVisible || !ReferenceEquals(player, Player))
+        if (!IsLoaded || !ReferenceEquals(player, Player))
             return;
+        if (player?.IsDisposed == true)
+            UpdatePreviewWarmup(null);
         if (SeekPreview != FlyleafSeekPreviewMode.Disabled)
             thumbnail?.UpdateSource(player, SeekPreviewInputTypes);
         RefreshOpenPreview();
