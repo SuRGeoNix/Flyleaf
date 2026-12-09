@@ -9,6 +9,8 @@ public unsafe partial class Player
 {
     long openCancellationVersion;
     long seekRequestVersion;
+    long prioritizedSeekVersion;
+    CancellationTokenSource activeSeekCancellation; // Protected by seeks.
 
     long OpenCancellationVersion => Volatile.Read(ref openCancellationVersion);
 
@@ -40,18 +42,52 @@ public unsafe partial class Player
         _ => false
     };
 
+    bool IsSeekSuperseded(SeekData request)
+        => request.Version != Volatile.Read(ref seekRequestVersion);
+
+    bool IsSeekInterrupted(SeekData request)
+        => request.OpenVersion != OpenCancellationVersion ||
+           request.Version < Volatile.Read(ref prioritizedSeekVersion) ||
+           status is Status.Stopped or Status.Opening;
+
+    bool IsSeekCancelled(SeekData request)
+        => IsSeekInterrupted(request) || IsSeekSuperseded(request);
+
+    int ExecuteSeek(SeekData request, Func<CancellationToken, int> seek)
+    {
+        using var cancellation = new CancellationTokenSource();
+        lock (seeks)
+        {
+            if (IsSeekInterrupted(request) || (taskPlayRuns && IsSeekSuperseded(request)))
+                return AVERROR_EXIT;
+
+            activeSeekCancellation = cancellation;
+        }
+
+        try
+        {
+            int result = seek(cancellation.Token);
+            return cancellation.IsCancellationRequested || IsSeekInterrupted(request) ? AVERROR_EXIT : result;
+        }
+        finally
+        {
+            lock (seeks)
+                activeSeekCancellation = null;
+        }
+    }
+
     void NotifySeekResult(int milliseconds, SeekData request)
     {
-        bool cancelled = milliseconds < 0 && request != null &&
-            (request.Version != Volatile.Read(ref seekRequestVersion) ||
-             request.OpenVersion != OpenCancellationVersion ||
-             status is Status.Stopped or Status.Opening);
+        bool cancelled = request != null && (IsSeekInterrupted(request) ||
+            ((taskPlayRuns || milliseconds < 0) && IsSeekSuperseded(request)));
+        if (cancelled)
+            milliseconds = -1;
 
         SeekResultCompleted?.Invoke(this, new(milliseconds, cancelled));
         SeekCompleted?.Invoke(this, milliseconds);
     }
 
-    /// <summary>Raised when an explicit open interruption is requested, allowing UI consumers to clear pending operation feedback.</summary>
+    /// <summary>Raised when an explicit open or seek interruption is requested.</summary>
     public event EventHandler OperationCancellationRequested;
 
     /// <summary>
@@ -62,8 +98,15 @@ public unsafe partial class Player
     public void CancelCurrentOperation()
     {
         if (IsDisposed) return;
-        Interlocked.Increment(ref openCancellationVersion);
-        decoder.Interrupt = true;
+        lock (seeks)
+        {
+            Interlocked.Increment(ref openCancellationVersion);
+            activeSeekCancellation?.Cancel();
+
+            // Opening uses the context-wide interrupt. A seek only interrupts its own FFmpeg requests.
+            if (status == Status.Opening)
+                decoder.Interrupt = true;
+        }
         OperationCancellationRequested?.Invoke(this, EventArgs.Empty);
     }
 }

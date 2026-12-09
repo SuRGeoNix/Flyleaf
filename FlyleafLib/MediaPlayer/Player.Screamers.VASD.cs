@@ -1,6 +1,7 @@
 using Vortice.Direct3D11;
 
 using FlyleafLib.MediaFramework.MediaDecoder;
+using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaFramework.MediaFrame;
 
 namespace FlyleafLib.MediaPlayer;
@@ -189,7 +190,7 @@ unsafe partial class Player
 
         return true;
     }
-    void ScreamerVASD()
+    void ScreamerVASD(out DemuxReadFailure seekReadFailure)
     {
         /* [TODO]
          * SecondField goes to Renderer
@@ -200,6 +201,7 @@ unsafe partial class Player
          *  We could also get rid of vFrame (use only LastFrame) and no bother disposing it just keep the timestamp from renderframe until present
          */
 
+        seekReadFailure = null;
         bool secondField = false; // To be transfered in renderer
         int dequeueRetries;
         int vDistanceMs, dDistanceMs;
@@ -232,23 +234,42 @@ unsafe partial class Player
                     Subtitles.ClearSubsText();
                 }
 
-                bool seekSucceeded = false;
+                int seekResult = -1;
+                DemuxReadFailure readFailure = null;
                 try
                 {
                     lock (stepSeekLock)
                     {
                         decoder.PauseDecoders(); // Avoid packets between seek and frame retrieval.
                         StopScreamerVASDAudio();
-                        int seekResult = decoder.Seek(seekData.accurate ? Math.Max(0, seekData.ms - 3000) : seekData.ms, seekData.forward, !seekData.accurate);
-                        if (seekResult < 0) Log.Warn("[V] Seek Failed");
-                        else
+                        seekResult = ExecuteSeek(seekData, token =>
                         {
-                            if (seekData.accurate) decoder.GetVideoFrame(seekData.ms * (long)10000);
-                            seekSucceeded = true;
-                        }
+                            int result = decoder.Seek(seekData.accurate ? Math.Max(0, seekData.ms - 3000) : seekData.ms,
+                                seekData.forward, token, !seekData.accurate, out readFailure);
+                            return result >= 0 && seekData.accurate
+                                ? decoder.GetVideoFrame(seekData.ms * (long)10000, token, out readFailure)
+                                : result;
+                        });
                     }
                 }
-                finally { NotifySeekResult(seekSucceeded ? seekData.ms : -1, seekData); }
+                finally { NotifySeekResult(seekResult >= 0 ? seekData.ms : -1, seekData); }
+
+                if (!IsPlaying)
+                    break;
+                if (!seeks.IsEmpty)
+                    continue;
+
+                if (seekResult < 0 && !IsSeekCancelled(seekData))
+                {
+                    if (readFailure != null)
+                    {
+                        seekReadFailure = readFailure;
+                        break;
+                    }
+
+                    if (CanWarn && seekResult != AVERROR_EOF)
+                        Log.Warn("[V] Seek Failed");
+                }
             }
 
             // Ensures we have rendered vFrame ready for present (startTicks/sw)
@@ -262,7 +283,7 @@ unsafe partial class Player
                     framesDisplayedDwm     += framesDisplayedDwmEnd;
                 }
 
-                if (VideoDemuxer.Interrupter.Timedout)
+                if (VideoDemuxer.ReadFailure?.TimedOut == true)
                     break;
 
                 secondField = false;

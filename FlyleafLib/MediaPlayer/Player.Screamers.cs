@@ -120,12 +120,12 @@ unsafe partial class Player
                     if (AudioDecoder.OnVideoDemuxer)
                     {
                         decoder.PauseDecoders();
-                        seekResult = decoder.Seek(seekData.ms, seekData.forward);
+                        seekResult = ExecuteSeek(seekData, token => decoder.Seek(seekData.ms, seekData.forward, token));
                         if (seekResult < 0) Log.Warn("Seek failed 1");
                     }
                     else
                     {
-                        seekResult = decoder.SeekAudio(seekData.ms, seekData.forward);
+                        seekResult = ExecuteSeek(seekData, token => decoder.SeekAudio(seekData.ms, seekData.forward, token));
                         if (seekResult < 0) Log.Warn("Seek failed 2");
                     }
                 }
@@ -207,7 +207,7 @@ unsafe partial class Player
                 try
                 {
                     decoder.PauseDecoders();
-                    seekResult = decoder.Seek(seekData.ms, seekData.forward);
+                    seekResult = ExecuteSeek(seekData, token => decoder.Seek(seekData.ms, seekData.forward, token));
                     if (seekResult < 0) Log.Warn("Seek failed");
                 }
                 finally { NotifySeekResult(seekResult >= 0 ? seekData.ms : -1, seekData); }

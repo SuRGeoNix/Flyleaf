@@ -583,7 +583,7 @@ public class FlyleafSeekBar : FrameworkElement
         dragging = false;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
-        if (commit) SeekDragPosition();
+        if (commit) SeekDragPosition(commit: true);
         lastSeekMilliseconds = null;
         if (!IsMouseOver)
             HidePreview();
@@ -592,16 +592,18 @@ public class FlyleafSeekBar : FrameworkElement
         InvalidateVisual();
     }
 
-    void SeekDragPosition()
+    void SeekDragPosition(bool commit = false)
     {
         if (Player is not { CanPlay: true, Duration: > 0 } player) return;
         long target = Math.Clamp(dragTime, 0, player.Duration);
         long milliseconds = target / TimeSpan.TicksPerMillisecond;
-        if (lastSeekMilliseconds == milliseconds) return;
-        // Use the engine's normal asynchronous seek path and configured accuracy,
-        // just like v1's two-way CurTime slider. Do not pause/resume playback here.
-        player.CurTime = target;
-        lastSeekMilliseconds = milliseconds;
+        if (commit)
+            player.CommitSeek(target, alreadyRequested: lastSeekMilliseconds == milliseconds);
+        else if (lastSeekMilliseconds != milliseconds)
+        {
+            player.CurTime = target;
+            lastSeekMilliseconds = milliseconds;
+        }
     }
 
     long TimeAt(double x)

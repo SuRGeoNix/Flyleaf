@@ -265,6 +265,7 @@ public unsafe partial class Demuxer : RunThreadBase
                 curReverseStopPts   = NoTs;
                 curReverseStartPts  = NoTs;
                 lastSeekTime        = 0;
+                ReadFailure         = null;
 
                 ResetHLSLive();
                 
@@ -992,6 +993,7 @@ public unsafe partial class Demuxer : RunThreadBase
 
                 if (found)
                 {
+                    ReadFailure = null;
                     Log.Debug("[Seek] Found in Queue");
                     return 0;
                 }
@@ -1003,7 +1005,10 @@ public unsafe partial class Demuxer : RunThreadBase
     public int Seek(long ticks, bool forward = false)
         => Seek(ticks, forward, -1);
 
-    internal int Seek(long ticks, bool forward, int streamIndex)
+    internal int Seek(long ticks, bool forward, int streamIndex, CancellationToken cancellationToken = default)
+        => Seek(ticks, forward, streamIndex, cancellationToken, out _);
+
+    internal int Seek(long ticks, bool forward, int streamIndex, CancellationToken cancellationToken, out DemuxReadFailure failure)
     {
         /* Current Issues
          *
@@ -1013,6 +1018,7 @@ public unsafe partial class Demuxer : RunThreadBase
          * AVFMT_NOTIMESTAMPS unknown duration (can be calculated?) should perform byte seek instead (percentage based on total pb size)
          */
 
+        failure = null;
         lock (lockActions)
         {
             if (Disposed) return -1;
@@ -1024,6 +1030,11 @@ public unsafe partial class Demuxer : RunThreadBase
             lock (lockFmtCtx)
             {
                 Interrupter.ForceInterrupt = 0;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    ClearInterruptedIO();
+                    return AVERROR_EXIT;
+                }
 
                 if (fmtCtx->pb != null)
                 {   // Fix pb after possible interrupt
@@ -1033,7 +1044,7 @@ public unsafe partial class Demuxer : RunThreadBase
                         fmtCtx->pb->error = 0;
                 }
                 
-                Interrupter.SeekRequest();
+                Interrupter.SeekRequest(cancellationToken);
                 if (VideoStream != null)
                 {
                     if (CanDebug) Log.Debug($"[Seek({(forward ? "->" : "<-")})] Requested at {new TimeSpan(ticks)}");
@@ -1059,7 +1070,7 @@ public unsafe partial class Demuxer : RunThreadBase
                         avformat_seek_file(fmtCtx, -1, long.MinValue, ticks / 10, ticks / 10    , SeekFlags.Any);
                 }
 
-                if (ret < 0 && streamIndex < 0)
+                if (ret < 0 && streamIndex < 0 && Interrupter.Interrupted == 0 && !cancellationToken.IsCancellationRequested)
                 {
                     Log.Info($"Seek failed 1/2 (retrying) {FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
 
@@ -1069,7 +1080,7 @@ public unsafe partial class Demuxer : RunThreadBase
                             avformat_seek_file(fmtCtx, -1, long.MinValue, ticks / 10, ticks / 10    , SeekFlags.Any):
                             avformat_seek_file(fmtCtx, -1, ticks / 10   , ticks / 10, long.MaxValue , SeekFlags.Any);
 
-                    if (ret < 0)
+                    if (ret < 0 && Interrupter.Interrupted == 0 && !cancellationToken.IsCancellationRequested)
                     {
                         Log.Warn($"Seek failed 2/2 {FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
 
@@ -1085,7 +1096,7 @@ public unsafe partial class Demuxer : RunThreadBase
                             _ = avformat_flush(fmtCtx);
                         }
                     }
-                    else
+                    else if (ret >= 0)
                         lastSeekTime = ticks - StartTime - (hlsCtx != null ? hlsStartTime : 0);
                 }
                 else if (ret >= 0)
@@ -1093,17 +1104,62 @@ public unsafe partial class Demuxer : RunThreadBase
 
                 DisposePackets();
                 lock (lockStatus) if (Status == Status.Ended) Status = Status.Stopped;
+
+                if (Interrupter.Interrupted != 0 || cancellationToken.IsCancellationRequested)
+                {
+                    if (Interrupter.Timedout)
+                        failure = RememberReadFailure(ret < 0 ? ret : AVERROR_EXIT);
+                    ClearInterruptedIO();
+                    return AVERROR_EXIT;
+                }
+
+                if (ret >= 0)
+                    ReadFailure = null;
             }
 
             return ret; // >= 0 for success
         }
     }
 
-    internal int LastReadError { get; private set; }
+    DemuxReadFailure readFailure;
+    internal DemuxReadFailure ReadFailure
+    {
+        get => Volatile.Read(ref readFailure);
+        private set => Volatile.Write(ref readFailure, value);
+    }
+    internal int LastReadError => ReadFailure?.Error ?? 0;
+
+    internal DemuxReadFailure RememberReadFailure(int error)
+        => ReadFailure = new(error, Interrupter.Timedout);
+
+    internal int ReadFrame(AVPacket* target, CancellationToken cancellationToken = default)
+    {
+        Interrupter.ReadRequest(cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+            return AVERROR_EXIT;
+
+        int ret = av_read_frame(fmtCtx, target);
+        if (Interrupter.Interrupted != 0 || cancellationToken.IsCancellationRequested)
+            return AVERROR_EXIT;
+
+        if (ret >= 0 && ReadFailure != null)
+            ReadFailure = null;
+
+        return ret;
+    }
+
+    // Called with lockFmtCtx held before resuming after an interrupted request.
+    internal void ClearInterruptedIO()
+    {
+        if (fmtCtx->pb != null && fmtCtx->pb->error == AVERROR_EXIT)
+        {
+            fmtCtx->pb->eof_reached = 0;
+            fmtCtx->pb->error = 0;
+        }
+    }
 
     protected override void RunInternal()
     {
-        LastReadError = 0;
         if (IsReversePlayback)
         {
             RunInternalReverse();
@@ -1144,18 +1200,18 @@ public unsafe partial class Demuxer : RunThreadBase
             // Demux Packet
             lock (lockFmtCtx)
             {
-                Interrupter.ReadRequest();
-                ret = av_read_frame(fmtCtx, packet);
-                if (Interrupter.Interrupted == 1)
+                ret = ReadFrame(packet);
+                if (Interrupter.Reason == InterruptReason.Forced)
                 {
-                    if (Interrupter.ForceInterrupt != 0)
-                    {
-                        av_packet_unref(packet);
-                        gotAVERROR_EXIT = true;
-                        continue;
-                    }
-
-                    LastReadError = ret;
+                    av_packet_unref(packet);
+                    gotAVERROR_EXIT = true;
+                    continue;
+                }
+                if (Interrupter.Interrupted != 0)
+                {
+                    av_packet_unref(packet);
+                    if (Interrupter.Timedout)
+                        RememberReadFailure(ret);
                     Status = Status.Stopping;
                     break;
                 }
@@ -1174,7 +1230,7 @@ public unsafe partial class Demuxer : RunThreadBase
                     allowedErrors--;
                     if (CanWarn) Log.Warn($"{FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
 
-                    if (allowedErrors == 0) { LastReadError = ret; Log.Error("Too many errors!"); Status = Status.Stopping; break; }
+                    if (allowedErrors == 0) { RememberReadFailure(ret); Log.Error("Too many errors!"); Status = Status.Stopping; break; }
 
                     gotAVERROR_EXIT = true;
                     continue;
@@ -1307,12 +1363,19 @@ public unsafe partial class Demuxer : RunThreadBase
             // Demux Packet
             lock (lockFmtCtx)
             {
-                Interrupter.ReadRequest();
-                ret = av_read_frame(fmtCtx, packet);
-                if (Interrupter.ForceInterrupt != 0)
+                ret = ReadFrame(packet);
+                if (Interrupter.Reason == InterruptReason.Forced)
                 {
                     av_packet_unref(packet); gotAVERROR_EXIT = true;
                     continue;
+                }
+                if (Interrupter.Interrupted != 0)
+                {
+                    av_packet_unref(packet);
+                    if (Interrupter.Timedout)
+                        RememberReadFailure(ret);
+                    Status = Status.Stopping;
+                    break;
                 }
 
                 // Possible check if interrupt/timeout and we dont seek to reset the backend pb->pos = 0?
@@ -1362,7 +1425,7 @@ public unsafe partial class Demuxer : RunThreadBase
                     allowedErrors--;
                     if (CanWarn) Log.Warn($"{ FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
 
-                    if (allowedErrors == 0) { Log.Error("Too many errors!"); Status = Status.Stopping; break; }
+                    if (allowedErrors == 0) { RememberReadFailure(ret); Log.Error("Too many errors!"); Status = Status.Stopping; break; }
 
                     gotAVERROR_EXIT = true;
                     continue;
@@ -1783,6 +1846,11 @@ public unsafe partial class Demuxer : RunThreadBase
         }
     }
     #endregion
+}
+
+internal sealed record DemuxReadFailure(int Error, bool TimedOut)
+{
+    internal string Message => TimedOut ? "Timeout" : $"Media read failed ({FFmpegEngine.ErrorCodeToMsg(Error)}, {Error})";
 }
 
 public unsafe class PacketQueue : Queue<nint>

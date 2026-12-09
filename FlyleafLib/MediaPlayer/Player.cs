@@ -212,18 +212,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
     public long         CurTime
     {
         get => curTime;
-        set
-        {
-            if (Config.Playback.SeekAccurate)
-                SeekAccurate((int) (value/10000));
-            else
-                // Note: forward seeking casues issues to some formats and can have serious delays (eg. dash with h264, dash with vp9 works fine)
-                //  Seek forward only when not local file and we have a chance to find it in cache (we consider this comes from slide bars)
-                Seek((int)(value / 10000),
-                    Playlist.InputType != InputType.File && Video.isOpened &&
-                    value > VideoDemuxer.CurTime &&
-                    value < VideoDemuxer.CurTime + VideoDemuxer.BufferedDuration - TimeSpan.FromMilliseconds(300).Ticks);
-        }
+        set => SeekToTime(value);
     }
     internal long _CurTime, curTime;
     int hlsCurTimeSecondPending;
@@ -621,7 +610,11 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
                 canPlay = false;
                 playRequestId++;
                 isVideoSwitch = false;
-                seeks.Clear();
+                lock (seeks)
+                {
+                    seeks.Clear();
+                    activeSeekCancellation?.Cancel();
+                }
 
                 if (andDecoder)
                     decoder.Interrupt = true;

@@ -156,7 +156,7 @@ public unsafe partial class DecoderContext
         if (Seek(ms, seekInQueue: false) < 0 || cancellationToken.IsCancellationRequested)
             return null;
 
-        GetVideoFrame(target, cancellationToken);
+        GetVideoFrame(target, cancellationToken, out _);
         return VideoDecoder.Renderer.Frames.TryDequeue(out var frame) ? frame : null;
     }
 
@@ -165,7 +165,7 @@ public unsafe partial class DecoderContext
         var demuxer = VideoDemuxer;
         if (demuxer.HLSFirstTimestamp == NoTs)
         {
-            GetVideoFrame(-1, cancellationToken);
+            GetVideoFrame(-1, cancellationToken, out _);
             VideoDecoder.Flush();
         }
 
@@ -177,7 +177,7 @@ public unsafe partial class DecoderContext
             return null;
 
         VideoDecoder.Flush();
-        GetVideoFrame(-1, cancellationToken);
+        GetVideoFrame(-1, cancellationToken, out _);
         if (cancellationToken.IsCancellationRequested || !demuxer.IsCurrentHLSLiveSegment(segment))
         {
             VideoDecoder.Flush();

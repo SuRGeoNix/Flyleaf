@@ -1,4 +1,5 @@
 ﻿using FlyleafLib.MediaFramework.MediaDecoder;
+using FlyleafLib.MediaFramework.MediaDemuxer;
 
 namespace FlyleafLib.MediaPlayer;
 
@@ -131,6 +132,7 @@ partial class Player
 
     void PlayThread()
     {
+        DemuxReadFailure seekReadFailure = null;
         try
         {
             Engine.TimeBeginPeriod1();
@@ -160,7 +162,7 @@ partial class Player
                 else
                 {
                     shouldFlushPrev = true;
-                    ScreamerVASD();
+                    ScreamerVASD(out seekReadFailure);
                 }
 
                 vFrame = null;
@@ -188,18 +190,18 @@ partial class Player
 
                 if (status == Status.Playing)
                 {
-                    if (decoderHasEnded)
+                    string readError = (seekReadFailure ?? MainDemuxer?.ReadFailure)?.Message;
+                    if (decoderHasEnded && readError == null)
                         status = Status.Ended;
                     else
                     {
-                        if (Video.IsOpened && VideoDemuxer.Interrupter.Timedout)
-                            stoppedWithError = "Timeout";
-                        else if (onBufferingStarted - 1 == onBufferingCompleted)
+                        stoppedWithError = readError ?? (MainDemuxer?.Interrupter.Timedout == true ? "Timeout" : null);
+                        if (onBufferingStarted - 1 == onBufferingCompleted)
                         {
-                            stoppedWithError = "Playback stopped unexpectedly";
-                            OnBufferingCompleted("Buffering failed");
+                            stoppedWithError ??= "Playback stopped unexpectedly";
+                            OnBufferingCompleted(readError ?? "Buffering failed");
                         }
-                        else
+                        else if (stoppedWithError == null)
                         {
                             if (!ReversePlayback)
                             {
@@ -289,7 +291,49 @@ partial class Player
     public void ToggleSeekAccurate()
         => Config.Playback.SeekAccurate = !Config.Playback.SeekAccurate;
 
-    private void Seek(int ms, bool forward, bool accurate)
+    /// <summary>
+    /// Commits the final timeline position, in ticks. While paused, this takes priority over an earlier seek.
+    /// </summary>
+    /// <param name="ticks">The final timeline position.</param>
+    /// <param name="alreadyRequested">Whether the control already requested this position during the same drag.</param>
+    public void CommitSeek(long ticks, bool alreadyRequested = false)
+    {
+        if (!alreadyRequested)
+        {
+            SeekToTime(ticks, prioritize: true);
+            return;
+        }
+
+        lock (seeks)
+        {
+            if (!taskPlayRuns && canPlay && seeks.TryPeek(out var queued) &&
+                queued.ms == ticks / TimeSpan.TicksPerMillisecond && !IsSeekInterrupted(queued))
+                PrioritizePausedSeek(queued.Version);
+        }
+    }
+
+    void SeekToTime(long ticks, bool prioritize = false)
+    {
+        int ms = (int)(ticks / TimeSpan.TicksPerMillisecond);
+        if (Config.Playback.SeekAccurate)
+            Seek(ms, false, !IsLive, prioritize);
+        else
+            // Only seek forward when there is a chance to find the frame in the buffer.
+            Seek(ms, Playlist.InputType != InputType.File && Video.isOpened &&
+                ticks > VideoDemuxer.CurTime &&
+                ticks < VideoDemuxer.CurTime + VideoDemuxer.BufferedDuration - TimeSpan.FromMilliseconds(300).Ticks,
+                false, prioritize);
+    }
+
+    // Called with seeks held. The version also covers seeks taken by the worker before it has a cancellation token.
+    void PrioritizePausedSeek(long version)
+    {
+        Volatile.Write(ref prioritizedSeekVersion, version);
+        activeSeekCancellation?.Cancel();
+        Monitor.Pulse(seeks);
+    }
+
+    private void Seek(int ms, bool forward, bool accurate, bool prioritize = false)
     {
         bool startSeekTask;
         lock (seeks)
@@ -300,6 +344,10 @@ partial class Player
             _CurTime = curTime = ms * (long)10000;
             var version = Interlocked.Increment(ref seekRequestVersion);
             seeks.Push(new SeekData(ms, forward, accurate, version, OpenCancellationVersion));
+            if (taskPlayRuns)
+                activeSeekCancellation?.Cancel();
+            else if (prioritize)
+                PrioritizePausedSeek(version);
 
             startSeekTask = !taskPlayRuns && !taskSeekRuns;
             if (startSeekTask)
@@ -370,7 +418,7 @@ partial class Player
                     if (AudioDecoder.OnVideoDemuxer)
                     {
                         decoder.PauseDecoders();
-                        ret = decoder.Seek(seekData.ms, seekData.forward);
+                        ret = ExecuteSeek(seekData, token => decoder.Seek(seekData.ms, seekData.forward, token));
                         if (CanWarn && ret < 0)
                             Log.Warn("Seek failed 2");
 
@@ -378,7 +426,7 @@ partial class Player
                     }
                     else
                     {
-                        ret = decoder.SeekAudio(seekData.ms, seekData.forward);
+                        ret = ExecuteSeek(seekData, token => decoder.SeekAudio(seekData.ms, seekData.forward, token));
                         if (CanWarn && ret < 0)
                             Log.Warn("Seek failed 3");
 
@@ -391,40 +439,49 @@ partial class Player
                 }
                 else
                 {
-                    int? seekCompletedMs = null;
-
+                    bool resumeDemuxers = false;
+                    DemuxReadFailure readFailure = null;
                     lock (stepSeekLock)
                     {
                         decoder.PauseDecoders();
-                        ret = decoder.Seek(seekData.accurate ? Math.Max(0, seekData.ms - 3000) : seekData.ms, seekData.forward, !seekData.accurate); // 3sec ffmpeg bug for seek accurate when fails to seek backwards (see videodecoder getframe)
-                        if (ret < 0)
+                        ret = ExecuteSeek(seekData, token =>
                         {
-                            if (CanWarn) Log.Warn("Seek failed");
-                            seekCompletedMs = -1;
-                        }
-                        else if (!ReversePlayback && CanPlay)
+                            int result = decoder.Seek(seekData.accurate ? Math.Max(0, seekData.ms - 3000) : seekData.ms,
+                                seekData.forward, token, !seekData.accurate, out readFailure);
+                            if (result < 0 || !CanPlay)
+                                return result < 0 ? result : AVERROR_EXIT;
+
+                            resumeDemuxers = !ReversePlayback;
+                            return resumeDemuxers
+                                ? decoder.GetVideoFrame(seekData.accurate ? seekData.ms * (long)10000 : -1, token, out readFailure)
+                                : result;
+                        });
+
+                        if (ret < 0 && !IsSeekCancelled(seekData) && CanWarn)
+                            Log.Warn(readFailure == null ? "Seek failed" : $"Seek failed ({readFailure.Message})");
+
+                        if (resumeDemuxers && canPlay && !IsSeekInterrupted(seekData))
                         {
-                            decoder.GetVideoFrame(seekData.accurate ? seekData.ms * (long)10000 : -1);
-                            ResetFrameStats();
-                            ShowOneFrame();
+                            if (ret >= 0)
+                            {
+                                ResetFrameStats();
+                                ShowOneFrame();
+                            }
                             VideoDemuxer.Start();
                             AudioDemuxer.Start();
                             SubtitlesDemuxer.Start();
                             DataDemuxer.Start();
                             decoder.PauseOnQueueFull();
-                            seekCompletedMs = seekData.ms;
                         }
-                        else seekCompletedMs = CanPlay ? seekData.ms : -1;
                     }
 
-                    if (seekCompletedMs is int seekCompletedMsValue)
-                    {
-                        seekExecuting = false;
-                        NotifySeekResult(seekCompletedMsValue, seekData);
-                    }
+                    seekExecuting = false;
+                    NotifySeekResult(ret < 0 ? -1 : seekData.ms, seekData);
                 }
 
-                Thread.Sleep(20);
+                lock (seeks)
+                    if (!seeks.TryPeek(out var queued) || queued.Version != prioritizedSeekVersion)
+                        Monitor.Wait(seeks, 20);
             }
         }
         catch (Exception e)

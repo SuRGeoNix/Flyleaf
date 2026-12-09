@@ -219,8 +219,15 @@ public unsafe partial class DecoderContext : PluginHandler
 
     #region Seek
     public int Seek(long ms = -1, bool forward = false, bool seekInQueue = true)
+        => Seek(ms, forward, default, seekInQueue);
+
+    internal int Seek(long ms, bool forward, CancellationToken cancellationToken, bool seekInQueue = true)
+        => Seek(ms, forward, cancellationToken, seekInQueue, out _);
+
+    internal int Seek(long ms, bool forward, CancellationToken cancellationToken, bool seekInQueue, out DemuxReadFailure failure)
     {   // Requires decoders paused before seeking
         int ret = 0;
+        failure = null;
 
         if (ms == -1) ms = GetCurTimeMs();
 
@@ -231,6 +238,9 @@ public unsafe partial class DecoderContext : PluginHandler
         lock (SubtitlesDecoder.lockActions)
         lock (DataDecoder.lockActions)
         {
+            if (cancellationToken.IsCancellationRequested)
+                return AVERROR_EXIT;
+
             long seekTimestamp = CalcSeekTimestamp(VideoDemuxer, ms, ref forward);
 
             // Should exclude seek in queue for all "local/fast" files
@@ -242,7 +252,7 @@ public unsafe partial class DecoderContext : PluginHandler
                 lock (VideoDemuxer.lockFmtCtx)
                 {
                     if (VideoDemuxer.Disposed) { VideoDemuxer.Interrupter.ForceInterrupt = 0; return -1; }
-                    ret = VideoDemuxer.Seek(seekTimestamp, forward);
+                    ret = VideoDemuxer.Seek(seekTimestamp, forward, -1, cancellationToken, out failure);
                 }
             }
 
@@ -297,6 +307,9 @@ public unsafe partial class DecoderContext : PluginHandler
         return ret;
     }
     public int SeekAudio(long ms = -1, bool forward = false)
+        => SeekAudio(ms, forward, default);
+
+    internal int SeekAudio(long ms, bool forward, CancellationToken cancellationToken)
     {
         int ret = 0;
 
@@ -316,7 +329,7 @@ public unsafe partial class DecoderContext : PluginHandler
 
             lock (AudioDemuxer.lockActions)
                 if (AudioDemuxer.SeekInQueue(seekTimestamp, forward) != 0)
-                    ret = AudioDemuxer.Seek(seekTimestamp, forward);
+                    ret = AudioDemuxer.Seek(seekTimestamp, forward, -1, cancellationToken);
 
             AudioDecoder.Flush();
 
@@ -613,14 +626,14 @@ public unsafe partial class DecoderContext : PluginHandler
     }
 
     public void GetVideoFrame(long timestamp = -1)
-        => GetVideoFrame(timestamp, default);
+        => GetVideoFrame(timestamp, default, out _);
 
-    void GetVideoFrame(long timestamp, CancellationToken cancellationToken)
+    internal int GetVideoFrame(long timestamp, CancellationToken cancellationToken, out DemuxReadFailure readFailure)
     {
         // TBR: Between seek and GetVideoFrame lockCodecCtx is lost and if VideoDecoder is running will already have decoded some frames (Currently ensure you pause VideDecoder before seek)
 
         int ret;
-        int allowedErrors = Config.Video.MaxErrors;
+        readFailure = null;
         bool needsDrain = false;
         AVPacket* packet;
         
@@ -634,23 +647,32 @@ public unsafe partial class DecoderContext : PluginHandler
             if (VideoDemuxer.VideoPackets.IsEmpty)
             {
                 packet = av_packet_alloc();
-                VideoDemuxer.Interrupter.ReadRequest();
-                ret = av_read_frame(VideoDemuxer.FormatContext, packet);
+                ret = VideoDemuxer.ReadFrame(packet, cancellationToken);
                 if (ret != 0)
                 {
                     av_packet_free(&packet);
+
+                    // A failed or interrupted read must leave the codec ready for more packets.
+                    if (ret != AVERROR_EOF)
+                    {
+                        if (!Interrupt && !cancellationToken.IsCancellationRequested &&
+                            VideoDemuxer.Interrupter.Reason is (InterruptReason.None or InterruptReason.Timeout))
+                            readFailure = VideoDemuxer.RememberReadFailure(ret);
+                        VideoDemuxer.ClearInterruptedIO();
+                        return ret;
+                    }
 
                     if (needsDrain)
                     {
                         ret = avcodec_send_packet(VideoDecoder.CodecCtx, null);
                         if (ret != 0)
-                            return;
+                            return ret;
                    
                         while (VideoDemuxer.VideoStream != null && !Interrupt && !cancellationToken.IsCancellationRequested)
                         {
                             ret = VideoDecoder.RecvAVFrame();
                             if (ret != 0)
-                                return;
+                                return ret;
 
                             if (timestamp != -1 && !VideoDemuxer.IsLive && (long)(VideoDecoder.frame->pts * VideoStream.Timebase) - VideoDemuxer.StartTime + (VideoStream.FrameDuration / 2) < timestamp)
                             {
@@ -660,11 +682,11 @@ public unsafe partial class DecoderContext : PluginHandler
 
                             ret = VideoDecoder.FillEnqueueAVFrame();
                             if (ret == 0 || ret == -1234 || VideoDecoder.Status == Status.Stopping)
-                                return;
+                                return ret;
                         }
                     }
 
-                    return;
+                    return Interrupt || cancellationToken.IsCancellationRequested ? AVERROR_EXIT : AVERROR_EOF;
                 }
             }
             else
@@ -723,7 +745,7 @@ public unsafe partial class DecoderContext : PluginHandler
                         if (ret == AVERROR_EAGAIN)
                             continue;
 
-                        return; // Critical
+                        return ret; // Critical
                     }
                    
                     while (VideoDemuxer.VideoStream != null && !Interrupt && !cancellationToken.IsCancellationRequested)
@@ -734,7 +756,7 @@ public unsafe partial class DecoderContext : PluginHandler
                             if (ret == AVERROR_EAGAIN)
                                 break;
 
-                            return; // EOF | Critical
+                            return ret; // EOF | Critical
                         }
 
                         // Accurate seek with +- half frame distance
@@ -747,7 +769,7 @@ public unsafe partial class DecoderContext : PluginHandler
 
                         ret = VideoDecoder.FillEnqueueAVFrame();
                         if (ret == 0 || ret == -1234 || VideoDecoder.Status == Status.Stopping)
-                            return;
+                            return ret;
                     }
 
                     break; // Switch break
@@ -760,7 +782,7 @@ public unsafe partial class DecoderContext : PluginHandler
 
         } // While
 
-        return;
+        return AVERROR_EXIT;
     }
     public new void Dispose()
     {

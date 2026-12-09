@@ -4,54 +4,62 @@ namespace FlyleafLib.MediaFramework.MediaDemuxer;
 
 public unsafe class Interrupter
 {
-    public int          ForceInterrupt  { get; set; }
+    volatile int forceInterrupt;
+    public int          ForceInterrupt  { get => forceInterrupt; set => forceInterrupt = value; }
     public Requester    Requester       { get; private set; }
-    public int          Interrupted     { get; private set; }
-    public bool         Timedout        { get; private set; }
+    public int          Interrupted     => Reason == InterruptReason.None ? 0 : 1;
+    public bool         Timedout        => Reason == InterruptReason.Timeout;
     internal CancellationToken OperationCancellation { get; set; }
+    internal InterruptReason Reason => reason;
 
     Demuxer demuxer;
     Stopwatch sw = new();
     internal AVIOInterruptCB.Callback interruptClbk;
     long curTimeoutMs;
+    CancellationToken requestCancellation;
+    volatile InterruptReason reason;
 
     internal int ShouldInterrupt(void* opaque)
     {
+        if (reason != InterruptReason.None)
+            return 1;
+
         if (demuxer.Status == Status.Stopping)
         {
             if (CanDebug) demuxer.Log.Debug($"{Requester} Interrupt (Stopping) !!!");
 
-            return Interrupted = 1;
+            reason = InterruptReason.Stopping;
+            return 1;
         }
 
-        if (Requester != Requester.Close && OperationCancellation.IsCancellationRequested)
-            return Interrupted = 1;
+        if (Requester != Requester.Close)
+        {
+            if (requestCancellation.IsCancellationRequested || OperationCancellation.IsCancellationRequested)
+            {
+                reason = InterruptReason.Cancelled;
+                return 1;
+            }
+
+            if (ForceInterrupt != 0 && demuxer.allowReadInterrupts)
+            {
+                if (CanTrace) demuxer.Log.Trace($"{Requester} Interrupt !!!");
+
+                reason = InterruptReason.Forced;
+                return 1;
+            }
+        }
 
         if (demuxer.Config.AllowTimeouts && sw.ElapsedMilliseconds > curTimeoutMs)
         {
-            if (Timedout)
-                return Interrupted = 1;
-
             if (CanWarn) demuxer.Log.Warn($"{Requester} Timeout !!!! {sw.ElapsedMilliseconds} ms");
 
-            Timedout    = true;
-            Interrupted = 1;
+            reason = InterruptReason.Timeout;
             demuxer.OnTimedOut();
 
-            return Interrupted;
+            return 1;
         }
 
-        if (Requester == Requester.Close)
-            return 0;
-
-        if (ForceInterrupt != 0 && demuxer.allowReadInterrupts)
-        {
-            if (CanTrace) demuxer.Log.Trace($"{Requester} Interrupt !!!");
-
-            return Interrupted = 1;
-        }
-
-        return Interrupted = 0;
+        return 0;
     }
 
     public Interrupter(Demuxer demuxer)
@@ -61,53 +69,38 @@ public unsafe class Interrupter
     }
 
     public void ReadRequest()
-    {
-        Requester   = Requester.Read;
+        => ReadRequest(default);
 
-        if (!demuxer.Config.AllowTimeouts)
-            return;
-
-        Timedout    = false;
-        curTimeoutMs= demuxer.IsLive ? demuxer.Config.readLiveTimeoutMs: demuxer.Config.readTimeoutMs;
-        sw.Restart();
-    }
+    internal void ReadRequest(CancellationToken cancellationToken)
+        => BeginRequest(Requester.Read, demuxer.IsLive ? demuxer.Config.readLiveTimeoutMs : demuxer.Config.readTimeoutMs, cancellationToken);
 
     public void SeekRequest()
-    {
-        Requester   = Requester.Seek;
+        => SeekRequest(default);
 
-        if (!demuxer.Config.AllowTimeouts)
-            return;
-
-        Timedout    = false;
-        curTimeoutMs= demuxer.Config.seekTimeoutMs;
-        sw.Restart();
-    }
+    internal void SeekRequest(CancellationToken cancellationToken)
+        => BeginRequest(Requester.Seek, demuxer.Config.seekTimeoutMs, cancellationToken);
 
     public void OpenRequest()
-    {
-        Requester   = Requester.Open;
-
-        if (!demuxer.Config.AllowTimeouts)
-            return;
-
-        Timedout    = false;
-        curTimeoutMs= demuxer.Config.openTimeoutMs;
-        sw.Restart();
-    }
+        => BeginRequest(Requester.Open, demuxer.Config.openTimeoutMs);
 
     public void CloseRequest()
+        => BeginRequest(Requester.Close, demuxer.Config.closeTimeoutMs);
+
+    void BeginRequest(Requester requester, long timeoutMs, CancellationToken cancellationToken = default)
     {
-        Requester   = Requester.Close;
+        Requester = requester;
+        requestCancellation = cancellationToken;
+        reason = InterruptReason.None;
 
         if (!demuxer.Config.AllowTimeouts)
             return;
 
-        Timedout    = false;
-        curTimeoutMs= demuxer.Config.closeTimeoutMs;
+        curTimeoutMs = timeoutMs;
         sw.Restart();
     }
 }
+
+internal enum InterruptReason { None, Stopping, Cancelled, Forced, Timeout }
 
 public enum Requester
 {
