@@ -8,7 +8,7 @@ namespace FlyleafLib.MediaFramework.MediaRenderer;
 
 public unsafe partial class Renderer
 {
-    internal AVBufferRef*           ffDevice, ffFrames, ffFramesFEL;
+    internal AVBufferRef*           ffDevice, ffFrames;
     internal ID3D11Texture2D        ffTexture, ffTextureFEL; // required from videostream?
     internal Texture2DDescription   ffTextureDesc, ffTextureDescFEL;
     internal FFFramesInfo           ffFramesInfo = new();
@@ -121,38 +121,55 @@ public unsafe partial class Renderer
         return true;
     }
 
-    internal void ConfigFELHWFrames(AVCodecContext* codecCtx)
+    internal int ConfigFELHWFrames(AVCodecContext* codecCtx)
     {
-        if (ffFramesFEL != null)
-            av_buffer_unref(ref ffFramesFEL);
-        ffFramesFEL = null;
-        ffTextureFEL?.Dispose();
-        ffTextureFEL = null;
-
-        int ret;
-        fixed(AVBufferRef** ptr = &ffFramesFEL)
-            if ((ret = avcodec_get_hw_frames_parameters(codecCtx, ffDevice, VideoDecoder.HW_PIX_FMT, ptr)) != 0)
-            {
-                Log.Error($"{FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
-                return;
-            }
-            
-        var framesCtx       = (AVHWFramesContext*)ffFramesFEL->data;
-        var hwCtx           = (AVD3D11VAFramesContext *)framesCtx->hwctx;
-        hwCtx->BindFlags   |= (uint)BindFlags.Decoder | (uint)BindFlags.ShaderResource;
-
-        if ((ret = av_hwframe_ctx_init(ffFramesFEL)) != 0)
+        lock (lockRenderLoops)
         {
-            Log.Error($"{FFmpegEngine.ErrorCodeToMsg(ret)} ({ret})");
-            av_buffer_unref(ref ffFramesFEL);
-            ffFramesFEL = null;
-            return;
-        }
+            DisposeFELTexture();
+            if (codecCtx->hw_device_ctx == null)
+                return AVERROR_EINVAL;
 
-        ffTextureFEL = new((nint) hwCtx->texture);
-        ffTextureFEL.AddRef(); // FFmpeg ref
-        ffTextureDescFEL = ffTextureFEL.Description;
-        FLConfigureFELChroma(codecCtx);
+            AVBufferRef* frames = null;
+            try
+            {
+                int ret = avcodec_get_hw_frames_parameters(codecCtx, codecCtx->hw_device_ctx, VideoDecoder.HW_PIX_FMT, &frames);
+                if (ret < 0)
+                    return ret;
+
+                var framesCtx = (AVHWFramesContext*)frames->data;
+                var hwCtx = (AVD3D11VAFramesContext*)framesCtx->hwctx;
+                hwCtx->BindFlags |= (uint)BindFlags.Decoder | (uint)BindFlags.ShaderResource;
+
+                ret = av_hwframe_ctx_init(frames);
+                if (ret < 0)
+                    return ret;
+                if (hwCtx->texture == null)
+                    return AVERROR_EINVAL;
+
+                var texture = new ID3D11Texture2D((nint)hwCtx->texture);
+                texture.AddRef(); // The renderer owns a separate reference to the EL texture.
+                ffTextureFEL = texture;
+                ffTextureDescFEL = texture.Description;
+                FLConfigureFELChroma(codecCtx);
+
+                codecCtx->hw_frames_ctx = frames; // The decoder now owns the frame-pool reference.
+                frames = null;
+                return 0;
+            }
+            finally
+            {
+                av_buffer_unref(&frames);
+            }
+        }
+    }
+
+    internal void DisposeFELTexture()
+    {
+        lock (lockRenderLoops)
+        {
+            ffTextureFEL?.Dispose();
+            ffTextureFEL = null;
+        }
     }
 
     bool NeedsHWFrames(AVCodecContext* codecCtx)
@@ -209,17 +226,7 @@ public unsafe partial class Renderer
             ffTexture = null;
         }
 
-        if (ffFramesFEL != null)
-        {
-            av_buffer_unref(ref ffFramesFEL);
-            ffFramesFEL = null;
-        }
-
-        if (ffTextureFEL != null)
-        {
-            ffTextureFEL.Dispose();
-            ffTextureFEL = null;
-        }
+        DisposeFELTexture();
 
         if (ffDevice != null)
         {

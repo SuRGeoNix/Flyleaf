@@ -198,6 +198,17 @@ public class VideoCache
                     skippedFEL.Add(cur.Id);
     }
 
+    internal void ReleaseFELWaiters()
+    {
+        lock (this)
+        {
+            // With EL disabled, every cached BL picture is eligible for presentation.
+            for (var cur = First; cur != null; cur = cur.Next)
+                cur.isReady = true;
+            skippedFEL.Clear();
+        }
+    }
+
     internal static unsafe long FELPts(AVFrame* frame)
         => frame->best_effort_timestamp != AV_NOPTS_VALUE
             ? frame->best_effort_timestamp : frame->pts;

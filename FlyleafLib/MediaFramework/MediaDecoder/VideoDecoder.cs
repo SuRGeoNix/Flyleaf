@@ -295,8 +295,9 @@ public unsafe class VideoDecoder : DecoderBase
             if (VideoStream.DoviProfile == 7)
             {   // Enables FEL early enough as we can't be sure if actually exists
                 // Will be rechecked after FillFromCodec
-                felCtx = new(this);
-                codecCtx->flags |= CodecFlags.CopyOpaque;
+                felCtx = FELContext.TryOpen(this);
+                if (felCtx != null)
+                    codecCtx->flags |= CodecFlags.CopyOpaque;
             }
         }
         else
@@ -587,7 +588,7 @@ public unsafe class VideoDecoder : DecoderBase
             keyPacketRequired = false;
         }
 
-        felCtx?.SendPacket(packet);
+        SendFELPacket(packet);
 
         // TBR: AVERROR(EAGAIN) ideally we keep the packet and resend it after recv (it shouldn't happen at all as we keep track)
         int ret = avcodec_send_packet(codecCtx, packet);
@@ -970,7 +971,7 @@ public unsafe class VideoDecoder : DecoderBase
                     }
 
                     packet = (AVPacket*)curReverseVideoPackets[curReversePacketPos++];
-                    felCtx?.SendPacket(packet);
+                    SendFELPacket(packet);
                     ret = avcodec_send_packet(codecCtx, packet);
 
                     if (ret != 0 && ret != AVERROR(EAGAIN))
@@ -1225,6 +1226,7 @@ public unsafe class VideoDecoder : DecoderBase
             checkExtraFrames = false;
             bool retryEarlier = false;
             bool first = true;
+            bool staged = false;
 
             for (int i = 0; i < maxLookahead; i++)
             {
@@ -1241,9 +1243,15 @@ public unsafe class VideoDecoder : DecoderBase
                 }
                 first = false;
 
-                // FillFromCodec may have identified Profile 7 MEL and disposed felCtx.
+                // FillFromCodec may have identified MEL, or EL hardware setup may have failed.
                 if (felCtx == null)
                 {
+                    if (staged)
+                    {
+                        // The target may have been discarded with the pending direct frames.
+                        av_frame_unref(frame);
+                        return GetFrame(frameNumber, backwards);
+                    }
                     if (decodedNumber >= frameNumber)
                         return FillAVFrame();
                     av_frame_unref(frame);
@@ -1252,6 +1260,7 @@ public unsafe class VideoDecoder : DecoderBase
 
                 if (FillAVFrame(true) == null)
                     return null;
+                staged = true;
 
                 VideoFrame ready;
                 while ((ready = felCtx.TakeDirectReady()) != null)
@@ -1351,7 +1360,7 @@ public unsafe class VideoDecoder : DecoderBase
                     return ret;
 
                 // Drain (TBR: probably only first drained working here)
-                felCtx?.SendPacket(demuxer.packet);
+                SendFELPacket(demuxer.packet);
                 ret = avcodec_send_packet(codecCtx, demuxer.packet);
                 av_packet_unref(demuxer.packet);
 
@@ -1375,7 +1384,7 @@ public unsafe class VideoDecoder : DecoderBase
                 keyPacketRequired = false;
             }
 
-            felCtx?.SendPacket(demuxer.packet);
+            SendFELPacket(demuxer.packet);
             ret = avcodec_send_packet(codecCtx, demuxer.packet);
 
             if (swFallback) // Should use 'global' packet to reset it in get_format (same packet should use also from DecoderContext)
@@ -1521,16 +1530,33 @@ public unsafe class VideoDecoder : DecoderBase
     #region Dovi FEL Context
     FELContext felCtx;
 
+    void SendFELPacket(AVPacket* packet)
+    {
+        if (felCtx == null)
+            return;
+
+        felCtx.SendPacket(packet);
+        if (felCtx.Failure is not { } failure)
+            return;
+
+        // FFmpeg has returned from get_format. The EL decoder can now be released.
+        felCtx.Dispose();
+        felCtx = null;
+        Frames.ReleaseFELWaiters();
+        if (CanWarn)
+            Log.Warn($"FEL: {failure}. Continuing with the base layer only.");
+    }
+
     class FELContext
-    {   // TODO: Error handling and fallback to BL only | Don't fill invalid pictures to the EL decoder after seek
+    {
         VideoDecoder    decoder;
         AVBSFContext*   bsfCtx;
         AVCodecContext* codecCtx;
         AVCodecContext.GetFormat getHWformat;
         
-        AVPacket*       bsfInput = av_packet_alloc();
-        AVPacket*       elPacket = av_packet_alloc();
-        AVFrame*        elFrame  = av_frame_alloc();
+        AVPacket*       bsfInput;
+        AVPacket*       elPacket;
+        AVFrame*        elFrame;
         Queue<nint>     elFrames = new();
         Queue<VideoFrame> directWaiting = new();
         Queue<VideoFrame> directReady = new();
@@ -1538,19 +1564,59 @@ public unsafe class VideoDecoder : DecoderBase
         long pktId;     // Shared packet identity for initial BL/EL anchor.
         long anchorId;  // First decoded EL picture with packet identity after flush.
         int elReceiveErrors;
-        static AVBitStreamFilter* DOVISPLIT = av_bsf_get_by_name("dovi_split");
 
-        public FELContext(VideoDecoder decoder)
+        public string Failure { get; private set; }
+
+        public static FELContext TryOpen(VideoDecoder decoder)
         {
-            this.decoder = decoder;
-            av_bsf_alloc(DOVISPLIT, ref bsfCtx);
+            var context = new FELContext { decoder = decoder };
+            try
+            {
+                context.Open();
+                return context;
+            }
+            catch (Exception ex)
+            {
+                context.Dispose();
+                if (CanWarn)
+                    decoder.Log.Warn($"FEL: {ex.Message}. Continuing with the base layer only.");
+                return null;
+            }
+        }
+
+        static void CheckError(int result, string operation)
+        {
+            if (result < 0)
+                throw new InvalidOperationException($"{operation} failed ({FFmpegEngine.ErrorCodeToMsg(result)}, {result})");
+        }
+
+        void Open()
+        {
+            var filter = av_bsf_get_by_name("dovi_split");
+            if (filter == null)
+                throw new InvalidOperationException("The dovi_split bitstream filter is unavailable");
+
+            var hwDevice = decoder.Renderer.ffDevice;
+            if (hwDevice == null)
+                throw new InvalidOperationException("The EL hardware device is unavailable");
+
+            CheckError(av_bsf_alloc(filter, ref bsfCtx), "Allocating dovi_split");
             var stream = decoder.Stream.AVStream;
-            avcodec_parameters_copy(bsfCtx->par_in, stream->codecpar);
+            CheckError(avcodec_parameters_copy(bsfCtx->par_in, stream->codecpar), "Copying dovi_split input parameters");
             bsfCtx->time_base_in = stream->time_base;
-            av_opt_set(bsfCtx, "mode", "el", OptSearchFlags.Children);
-            av_bsf_init(bsfCtx);
+            CheckError(av_opt_set(bsfCtx, "mode", "el", OptSearchFlags.Children), "Selecting EL output from dovi_split");
+            CheckError(av_bsf_init(bsfCtx), "Initializing dovi_split");
+
             codecCtx = avcodec_alloc_context3(decoder.CurCodecSpec.Codec);
-            avcodec_parameters_to_context(codecCtx, bsfCtx->par_out);
+            if (codecCtx == null)
+                CheckError(AVERROR_ENOMEM, "Allocating the EL decoder");
+            CheckError(avcodec_parameters_to_context(codecCtx, bsfCtx->par_out), "Copying EL codec parameters");
+
+            bsfInput = av_packet_alloc();
+            elPacket = av_packet_alloc();
+            elFrame = av_frame_alloc();
+            if (bsfInput == null || elPacket == null || elFrame == null)
+                CheckError(AVERROR_ENOMEM, "Allocating EL packets and frame");
 
             getHWformat = new(GetFormat);
 
@@ -1558,11 +1624,16 @@ public unsafe class VideoDecoder : DecoderBase
             codecCtx->thread_count      = 1;
             codecCtx->hwaccel_flags    |= HWAccelFlags.IgnoreLevel;
             codecCtx->get_format        = getHWformat;
-            codecCtx->hw_device_ctx     = av_buffer_ref(decoder.Renderer.ffDevice);
+            codecCtx->hw_device_ctx     = av_buffer_ref(hwDevice);
+            if (codecCtx->hw_device_ctx == null)
+                CheckError(AVERROR_ENOMEM, "Acquiring the EL hardware device reference");
             codecCtx->extra_hw_frames   = decoder.Config.Video.MaxFrames + 1; // 1 extra for Renderer's LastFrame
             codecCtx->flags            |= CodecFlags.CopyOpaque;
 
-            avcodec_open2(codecCtx, null, null);
+            int ret = avcodec_open2(codecCtx, null, null);
+            if (Failure != null)
+                throw new InvalidOperationException(Failure);
+            CheckError(ret, "Opening the EL decoder");
         }
 
         public bool Syncing { get; private set; } = true;
@@ -1600,9 +1671,13 @@ public unsafe class VideoDecoder : DecoderBase
                 if (ret == AVERROR_EAGAIN)
                 {
                     ReceiveFrames();
-                    ret = avcodec_send_packet(codecCtx, elPacket);
+                    if (Failure == null)
+                        ret = avcodec_send_packet(codecCtx, elPacket);
                 }
                 av_packet_unref(elPacket);
+
+                if (Failure != null)
+                    return;
 
                 if (ret < 0)
                 {
@@ -1613,12 +1688,15 @@ public unsafe class VideoDecoder : DecoderBase
                 }
 
                 ReceiveFrames();
+                if (Failure != null)
+                    return;
             }
 
             if (draining)
             {
                 avcodec_send_packet(codecCtx, null);
-                ReceiveFrames();
+                if (Failure == null)
+                    ReceiveFrames();
             }
         }
 
@@ -1627,6 +1705,9 @@ public unsafe class VideoDecoder : DecoderBase
             while (true)
             {
                 int ret = avcodec_receive_frame(codecCtx, elFrame);
+                if (Failure != null)
+                    return;
+
                 if (ret != 0)
                 {
                     if (ret != AVERROR_EAGAIN && ret != AVERROR_EOF &&
@@ -1635,8 +1716,15 @@ public unsafe class VideoDecoder : DecoderBase
                     return;
                 }
 
+                AVFrame* nextFrame = av_frame_alloc();
+                if (nextFrame == null)
+                {
+                    Failure = "Could not allocate an EL frame";
+                    return;
+                }
+
                 AVFrame* received = elFrame;
-                elFrame = av_frame_alloc();
+                elFrame = nextFrame;
 
                 if (DirectMode)
                 {
@@ -1843,29 +1931,31 @@ public unsafe class VideoDecoder : DecoderBase
 
         private AVPixelFormat GetFormat(AVCodecContext* avctx, AVPixelFormat* pix_fmts)
         {
-            bool foundHWformat = false;
+            if (Failure != null)
+                return AVPixelFormat.None;
 
-            while (*pix_fmts != AVPixelFormat.None)
+            try
             {
-                if ((*pix_fmts) == HW_PIX_FMT)
+                for (; *pix_fmts != AVPixelFormat.None; pix_fmts++)
                 {
-                    foundHWformat = true;
-                    break;
+                    if (*pix_fmts != HW_PIX_FMT)
+                        continue;
+
+                    int ret = decoder.Renderer.ConfigFELHWFrames(avctx);
+                    if (ret == 0)
+                        return HW_PIX_FMT;
+
+                    Failure = $"EL D3D11 frame setup failed ({FFmpegEngine.ErrorCodeToMsg(ret)}, {ret})";
+                    return AVPixelFormat.None;
                 }
-
-                pix_fmts++;
+                // FFmpeg can call again without D3D11 after its hardware decoder setup fails.
+                Failure = "D3D11 decoding is unavailable for the enhancement layer";
             }
-
-            if (codecCtx->hw_frames_ctx != null)
-                av_buffer_unref(&codecCtx->hw_frames_ctx);
-
-            if (!foundHWformat)
-                throw new Exception("FEL SW Decoding not supported");
-
-            decoder.Renderer.ConfigFELHWFrames(codecCtx);
-            codecCtx->hw_frames_ctx = av_buffer_ref(decoder.Renderer.ffFramesFEL);
-
-            return HW_PIX_FMT;
+            catch (Exception ex)
+            {
+                Failure = $"EL D3D11 frame setup failed ({ex.Message})";
+            }
+            return AVPixelFormat.None;
         }
 
         public void Flush()
@@ -1905,6 +1995,7 @@ public unsafe class VideoDecoder : DecoderBase
             av_frame_free   (ref elFrame);
 
             getHWformat = null;
+            decoder.Renderer.DisposeFELTexture();
         }
     }
     #endregion
