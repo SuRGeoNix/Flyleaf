@@ -94,8 +94,11 @@ inline ResizeAxis GetResizeAxis(float center, float scale, bool cubic, bool poin
 
     if (axis.cubic)
     {
-        axis.first = floor(center - 0.5) - 0.5;
-        axis.cubicWeights = CatmullRomWeights(frac(center - 0.5));
+        // Use the same rounded position for the tap origin and phase at exact texel centers.
+        precise float pos = center - 0.5;
+        float baseTexel = floor(pos);
+        axis.first = baseTexel - 0.5;
+        axis.cubicWeights = CatmullRomWeights(pos - baseTexel);
         axis.count = pointTaps ? 4 : 3;
     }
     return axis;
