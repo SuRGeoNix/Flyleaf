@@ -8,7 +8,7 @@
 	<PackageIconUrl />
 	<RepositoryUrl></RepositoryUrl>
 	<Description>Media Player .NET Library for WinUI 3/WPF/WinForms (based on FFmpeg/DirectX)</Description>
-	<Version>3.12.7</Version>
+	<Version>3.12.8</Version>
 	<Authors>SuRGeoNix</Authors>
 	<Copyright>SuRGeoNix © 2026</Copyright>
 	<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,15 +17,15 @@
 	<IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReleaseNotes>
-		- Controls.Wpf: Add a reusable interactive zoom overview (FlyleafZoomOverview)
-		- FlyleafHost: Add ReplicaPlayer support for WPF, WinForms and WinUI
-		- FlyleafHost.Wpf: Add new projection gestures
-		- Player.IHostPlayer: Allow hosts to manage cursor visibility during fullscreen idle mode
-		- Renderer: Add secondary video outputs with independent zoom, pan and aspect ratio on a shared D3D11 device
-		- Renderer: Add GPU fisheye dewarping with sphere and panorama views for single-lens and side-by-side dual-lens video, independently navigable quad tiles for single-lens video, and saved view settings per projection
-		- Renderer: Apply DPI scaling to primary and replica WinUI swap chains
-		- Renderer: Refresh WinUI display and HDR settings when the host changes monitors, including across adapters
-		- Renderer: Fix swap-chain attachment and reference ownership when switching between WinUI and HWND hosts
+		- Demuxer: Preserve the underlying read error during rebuffering
+		- Interrupter: Track timeout and cancellation independently for each FFmpeg request
+		- DecoderContext: Drain the video decoder only on EOF and propagate the actual seek result
+		- Player: Scope seek cancellation to the active operation without interrupting subsequent reads
+		- Player: Introduce CommitSeek to prioritize the final seek position while allowing frame updates during paused seeking
+		- RunThreadBase: Fix playback restart after seeking leaves the decoder at EOF
+		- RunThreadBase: Improve worker thread synchronization to prevent lost wakeups during Pause/Stop and ensure proper shutdown before releasing resources
+		- AudioDecoder: Defer decoder teardown when audio output initialization fails
+		- VideoPreview: Prepare an independent preview demuxer during slow HTTP/HLS opens and defer renderer creation until the first thumbnail is requested
 	</PackageReleaseNotes>
   </PropertyGroup>
 

@@ -8,8 +8,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>FlyleafME</PackageId>
-    <FlyleafLibPackageVersionRange>[3.12.7,4.0.0)</FlyleafLibPackageVersionRange>
-    <Version>2.0.0-preview.8</Version>
+    <FlyleafLibPackageVersionRange>[3.12.8,4.0.0)</FlyleafLibPackageVersionRange>
+    <Version>2.0.0-preview.9</Version>
     <Authors>SuRGeoNix</Authors>
     <Copyright>SuRGeoNix © 2026</Copyright>
     <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -19,9 +19,9 @@
     <PackageTags>flyleaf flyleaflib flyleafme video audio wpf media player element control</PackageTags>
     <Description>A customizable WPF media player control powered by FlyleafLib, with built-in playback controls, a media queue, and dockable panels.</Description>
 	<PackageReleaseNotes>
-		- Add Interactive Zoom to the Video panel and context menu
-		- Media Information: Show the active projection
-		- Video Panel: Add projection selection, lens calibration, and per-view reset to the Video panel
+		- VideoPreview: Improve responsiveness by using the latest hover position and keeping the preview decoder ready during idle periods and playback bar auto-hide
+		- VideoPreview: Improve network reliability with longer open timeouts, retry cooldowns, and demuxer reuse when switching video tracks within the same input
+		- SeekBar: Improve seeking behavior by displaying frames while dragging (when enabled), prioritizing the final position on release, and avoiding redundant seek requests; otherwise, seek only on release
 	</PackageReleaseNotes>
   </PropertyGroup>
 
