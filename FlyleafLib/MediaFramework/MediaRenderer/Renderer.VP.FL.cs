@@ -379,10 +379,10 @@ public unsafe partial class Renderer
             chroma = Vector2.Max(chroma, Vector2.One);
 
         // On this pixel grid a 2x2 area average is one bilinear read. Chroma has its own grid,
-        // and straight-alpha RGB needs per-texel premultiplication even at an exact 2x reduction.
+        // and straight-alpha RGB/gray needs per-texel premultiplication even at an exact 2x reduction.
         if (rotation == 0 && scalingSourceSize == output * 2 &&
             view.X == MathF.Floor(view.X) && view.Y == MathF.Floor(view.Y) &&
-            (scfg.ColorType != ColorType.RGB || scfg.PixelFormatDesc->nb_components < 4))
+            (scfg.ColorType == ColorType.YUV || !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha)))
             full = Vector2.One;
 
         // The area filter covers at most eight source texels per axis.
@@ -804,6 +804,7 @@ public unsafe partial class Renderer
 
         hdrSwapchain = false;
         hdrData.NativeOutput = 0;
+        flUploadBuffer = null;
 
         foreach (var filter in ucfg.FLFilters.Values) filter.Dispose();
         SwsDispose();

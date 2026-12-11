@@ -80,7 +80,7 @@ static const float3x3 coefs[3] =
 inline float3 YUVToRGBLimited(float3 yuv)
 {
     #if defined(dYUV16)
-        // P010 limited, sampled as R16_UNorm. Convert 10-bit MSB-aligned UNorm to the equivalent 8-bit-normalized code domain.
+        // Convert MSB-aligned 16-bit UNorm samples to the equivalent 8-bit-normalized limited-range code domain.
         yuv *= 257.0 / 256.0;
     #endif
     

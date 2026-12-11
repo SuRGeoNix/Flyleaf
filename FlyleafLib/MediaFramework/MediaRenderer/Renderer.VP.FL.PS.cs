@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
@@ -54,6 +56,11 @@ color = float4(
     Texture2DDescription[]          txtDesc     = new Texture2DDescription[4];              // SW Textures (TODO: Array)
     ShaderResourceViewDescription[] srvDesc     = new ShaderResourceViewDescription[4];     // SW / HW SRV Desc
     SubresourceData[]               subData     = new SubresourceData[1];                   // SW -> HW DataPointer / RowPitch
+
+    enum SWUploadConversion { None, Swap16, Swap32, RGB24, RGB48, RGB48Swap16 }
+    SWUploadConversion flUploadConversion;
+    readonly int[] flUploadSourcePitch = new int[4];
+    byte[] flUploadBuffer;
 
     PSCase  psCase;
     string  psId, psIdPrev;
@@ -324,25 +331,124 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
 
         return true;
     }
+
+    AVPixelFormat FLSWUploadFormat(out SWUploadConversion conversion)
+    {
+        conversion = SWUploadConversion.None;
+        var format = scfg.PixelFormat;
+        if (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be))
+        {
+            conversion = format switch
+            {
+                AVPixelFormat.RGB24 or AVPixelFormat.BGR24 => SWUploadConversion.RGB24,
+                AVPixelFormat.RGB48LE or AVPixelFormat.BGR48LE => SWUploadConversion.RGB48,
+                _ => SWUploadConversion.None
+            };
+            return format;
+        }
+
+        format = av_pix_fmt_swap_endianness(format);
+        if (format == AVPixelFormat.None)
+            return format;
+
+        switch (format)
+        {
+            case AVPixelFormat.RGB48LE:
+            case AVPixelFormat.BGR48LE:
+                conversion = SWUploadConversion.RGB48Swap16;
+                return format;
+            case AVPixelFormat.RGB444LE:
+            case AVPixelFormat.BGR444LE:
+            case AVPixelFormat.RGB555LE:
+            case AVPixelFormat.BGR555LE:
+            case AVPixelFormat.RGB565LE:
+            case AVPixelFormat.BGR565LE:
+            case AVPixelFormat.RGBA64LE:
+            case AVPixelFormat.BGRA64LE:
+            case AVPixelFormat.RGBAF16LE:
+            case AVPixelFormat.Ya16le:
+            case AVPixelFormat.Yaf16le:
+            case AVPixelFormat.Y210le:
+            case AVPixelFormat.Y212le:
+            case AVPixelFormat.Y216le:
+                conversion = SWUploadConversion.Swap16;
+                return format;
+            case AVPixelFormat.X2RGB10LE:
+            case AVPixelFormat.X2BGR10LE:
+            case AVPixelFormat.RGBAF32LE:
+            case AVPixelFormat.Yaf32le:
+                conversion = SWUploadConversion.Swap32;
+                return format;
+        }
+
+        var desc = av_pix_fmt_desc_get(format);
+        int depth = scfg.PixelComp0Depth;
+        bool isFloat = desc->flags.HasFlag(PixFmtFlags.Float);
+        bool gray = scfg.ColorType == ColorType.Gray && scfg.PixelPlanes == 1;
+        if ((desc->flags & (PixFmtFlags.Bitstream | PixFmtFlags.Bayer)) != 0 ||
+            (!gray && !desc->flags.HasFlag(PixFmtFlags.Planar)))
+            return AVPixelFormat.None;
+
+        bool floatSamples = isFloat && (depth is 16 or 32) &&
+            (gray || (scfg.ColorType == ColorType.RGB && scfg.PixelPlanes >= 3));
+        if (!floatSamples && (isFloat || depth is <= 8 or > 16))
+            return AVPixelFormat.None;
+
+        // The native shader layouts use one word per component, with two interleaved words for UV.
+        int wordBytes = floatSamples && depth == 32 ? sizeof(uint) : sizeof(ushort);
+        for (int i = 0; i < desc->nb_components; i++)
+        {
+            var component = desc->comp[i];
+            int wordsPerTexel = scfg.PixelPlanes == 2 && component.plane == 1 ? 2 : 1;
+            if (component.step != wordBytes * wordsPerTexel || component.offset % wordBytes != 0 || component.depth != depth)
+                return AVPixelFormat.None;
+        }
+
+        conversion = wordBytes == sizeof(uint) ? SWUploadConversion.Swap32 : SWUploadConversion.Swap16;
+        return format;
+    }
+
     bool FLSWConfig()
     {
+        var format = FLSWUploadFormat(out flUploadConversion);
         bool ret;
 
         if (scfg.ColorType == ColorType.YUV)
-            ret = FLSWYUVConfig();
+            ret = FLSWYUVConfig(format);
         else if (scfg.ColorType == ColorType.RGB)
-            ret = FLSWRGBConfig();
+            ret = FLSWRGBConfig(format);
         else
             ret = FLSWGrayConfig();
-
-        FillPlanes = scfg.VFlip ? FLSWFillPlanesFlip : FLSWFillPlanes;
 
         for (int i = 0; i < scfg.PixelPlanes; i++)
             srvDesc[i].ViewDimension = ShaderResourceViewDimension.Texture2D;
 
+        if (psCase != PSCase.None && flUploadConversion != SWUploadConversion.None)
+        {
+            int bufferSize = 0;
+            for (int i = 0; i < scfg.PixelPlanes; i++)
+            {
+                int sourcePitch = av_image_get_linesize(scfg.PixelFormat, (int)scfg.txtWidth, i);
+                if (sourcePitch <= 0)
+                {
+                    psCase = PSCase.None;
+                    return false;
+                }
+
+                flUploadSourcePitch[i] = sourcePitch;
+                bufferSize = Math.Max(bufferSize, checked(FLSWConvertedPitch(sourcePitch) * (int)txtDesc[i].Height));
+            }
+            if (flUploadBuffer == null || flUploadBuffer.Length < bufferSize)
+                flUploadBuffer = GC.AllocateUninitializedArray<byte>(bufferSize);
+
+            FillPlanes = FLSWFillPlanesConverted;
+        }
+        else
+            FillPlanes = scfg.VFlip ? FLSWFillPlanesFlip : FLSWFillPlanes;
+
         return ret;
     }
-    bool FLSWYUVConfig()
+    bool FLSWYUVConfig(AVPixelFormat format)
     {
         if (scfg.ColorRange == ColorRange.Limited)
             defines.Add(dYUVLimited);
@@ -359,11 +465,13 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
         else
             psData.CoeffsIndex = 2;
 
-        if (scfg.PixelPlanes == 1 && ( // No Alpha
-            scfg.PixelFormat == AVPixelFormat.Y210le  || // Not tested
-            scfg.PixelFormat == AVPixelFormat.Yuyv422 ||
-            scfg.PixelFormat == AVPixelFormat.Yvyu422 ||
-            scfg.PixelFormat == AVPixelFormat.Uyvy422 ))
+        if (scfg.PixelPlanes == 1 && format is
+            AVPixelFormat.Y210le or
+            AVPixelFormat.Y212le or
+            AVPixelFormat.Y216le or
+            AVPixelFormat.Yuyv422 or
+            AVPixelFormat.Yvyu422 or
+            AVPixelFormat.Uyvy422)
         {
             bool oddWidth   = (scfg.txtWidth & 1) != 0;
             bool nativeYuy2 = VideoProcessor == VideoProcessors.D3D11 && scfg.PixelFormat == AVPixelFormat.Yuyv422;
@@ -387,6 +495,7 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)"), defines);
             if (scfg.PixelComp0Depth > 8)
             {
                 psId += "x";
+                defines.Add(dYUV16);
                 txtDesc[0].Format = srvDesc[0].Format = Format.R16G16B16A16_UNorm;
             }
             else
@@ -417,8 +526,11 @@ float4 sitedChroma = lerp(c1, c2, fx);
 if (Config.chromaOffset.x != 0.0)
     sitedChroma = Texture1.Sample(Sampler, float2(texX + halfLumaTexel + Config.chromaOffset.x, videoUV.y));
 ";
-            if (scfg.PixelFormat == AVPixelFormat.Yuyv422 ||
-                scfg.PixelFormat == AVPixelFormat.Y210le)
+            if (format is
+                AVPixelFormat.Yuyv422 or
+                AVPixelFormat.Y210le or
+                AVPixelFormat.Y212le or
+                AVPixelFormat.Y216le)
             {
                 psId += "a";
 
@@ -430,7 +542,7 @@ float  outY     = lerp(leftY, rightY, step(0.5, fx));
 color = float4(outY, outUV, 1.0f);
 ", defines);
             }
-            else if (scfg.PixelFormat == AVPixelFormat.Yvyu422)
+            else if (format == AVPixelFormat.Yvyu422)
             {
                 psId += "b";
 
@@ -442,7 +554,7 @@ float  outY     = lerp(leftY, rightY, step(0.5, fx));
 color = float4(outY, outUV, 1.0f);
 ", defines);
             }
-            else if (scfg.PixelFormat == AVPixelFormat.Uyvy422)
+            else // UYVY
             {
                 psId += "c";
 
@@ -468,7 +580,8 @@ color = float4(outY, outUV, 1.0f);
             txtDesc[1].Width    = ChromaPlaneSize(scfg.txtWidth, scfg.PixelFormatDesc->log2_chroma_w);
             txtDesc[1].Height   = ChromaPlaneSize(scfg.txtHeight, scfg.PixelFormatDesc->log2_chroma_h);
 
-            string offsets = scfg.PixelComps[1].offset > scfg.PixelComps[2].offset ? "gr" : "rg";
+            var components = av_pix_fmt_desc_get(format)->comp;
+            string offsets = components[1].offset > components[2].offset ? "gr" : "rg";
             psId += offsets;
 
             if (scfg.PixelComp0Depth > 8)
@@ -634,22 +747,27 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)");
 
         return true;
     }
-    bool FLSWRGBConfig()
+    bool FLSWRGBConfig(AVPixelFormat format)
     {
-        // [RGB0]32 | [RGBA]32 | [RGBA]64
+        // RGB/BGR 24/48-bit input is expanded to four-component texels during upload.
         if (scfg.PixelPlanes == 1 && ( // Possible Alpha
-            scfg.PixelFormat == AVPixelFormat._0RGB  ||
-            scfg.PixelFormat == AVPixelFormat.RGB0   ||
-            scfg.PixelFormat == AVPixelFormat._0BGR  ||
-            scfg.PixelFormat == AVPixelFormat.BGR0   ||
-
-            scfg.PixelFormat == AVPixelFormat.ARGB   ||
-            scfg.PixelFormat == AVPixelFormat.RGBA   ||
-            scfg.PixelFormat == AVPixelFormat.ABGR   ||
-            scfg.PixelFormat == AVPixelFormat.BGRA   ||
-
-            scfg.PixelFormat == AVPixelFormat.RGBA64LE||
-            scfg.PixelFormat == AVPixelFormat.BGRA64LE))
+            format is
+            AVPixelFormat.RGB24 or
+            AVPixelFormat.BGR24 or
+            AVPixelFormat.RGB48LE or
+            AVPixelFormat.BGR48LE or
+            AVPixelFormat._0RGB or
+            AVPixelFormat.RGB0 or
+            AVPixelFormat._0BGR or
+            AVPixelFormat.BGR0 or
+            AVPixelFormat.ARGB or
+            AVPixelFormat.RGBA or
+            AVPixelFormat.ABGR or
+            AVPixelFormat.BGRA or
+            AVPixelFormat.RGBA64LE or
+            AVPixelFormat.BGRA64LE or
+            AVPixelFormat.RGBAF16LE or
+            AVPixelFormat.RGBAF32LE))
         {
             psCase  = PSCase.RGBPacked;
             psId   += ((int)psCase).ToString();
@@ -657,18 +775,20 @@ SampleSplitFrameAlpha("videoUV.x", "0.5 + (videoUV.y / 2)");
             txtDesc[0].Width   = scfg.txtWidth;
             txtDesc[0].Height  = scfg.txtHeight;
 
-            if (scfg.PixelComp0Depth > 8)
+            txtDesc[0].Format = srvDesc[0].Format = format switch
             {
+                AVPixelFormat.RGBAF16LE => Format.R16G16B16A16_Float,
+                AVPixelFormat.RGBAF32LE => Format.R32G32B32A32_Float,
+                _ => scfg.PixelComp0Depth > 8 ? Format.R16G16B16A16_UNorm : Format.R8G8B8A8_UNorm
+            };
+            if (scfg.PixelComp0Depth > 8)
                 psId += "1";
-                txtDesc[0].Format = srvDesc[0].Format = Format.R16G16B16A16_UNorm;
-            }
-            else
-                txtDesc[0].Format = srvDesc[0].Format = Format.R8G8B8A8_UNorm; // B8G8R8X8_UNorm for 0[rgb]?
 
             string offsets = "";
-            int componentCount = scfg.PixelFormatDesc->nb_components;
+            var layout = av_pix_fmt_desc_get(format);
+            int componentCount = layout->nb_components;
             for (int i = 0; i < componentCount; i++)
-                offsets += pixelOffsets[(int) (scfg.PixelComps[i].offset / Math.Ceiling(scfg.PixelComp0Depth / 8.0))];
+                offsets += pixelOffsets[layout->comp[i].offset / ((scfg.PixelComp0Depth + 7) / 8)];
 
             psId += offsets;
 
@@ -696,37 +816,42 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
             SetPS(shader, defines);
         }
 
-        // [BGR/RGB]16
-        else if (scfg.PixelPlanes == 1 && (
-            scfg.PixelFormat == AVPixelFormat.RGB444LE||
-            scfg.PixelFormat == AVPixelFormat.BGR444LE))
+        else if (scfg.PixelPlanes == 1)
         {
+            var packedFormat = format switch
+            {
+                AVPixelFormat.RGB444LE or AVPixelFormat.BGR444LE => Format.B4G4R4A4_UNorm,
+                AVPixelFormat.RGB555LE or AVPixelFormat.BGR555LE => Format.B5G5R5A1_UNorm,
+                AVPixelFormat.RGB565LE or AVPixelFormat.BGR565LE => Format.B5G6R5_UNorm,
+                AVPixelFormat.X2RGB10LE or AVPixelFormat.X2BGR10LE => Format.R10G10B10A2_UNorm,
+                _ => Format.Unknown
+            };
+            const FormatSupport required = FormatSupport.Texture2D | FormatSupport.ShaderSample;
+            if (packedFormat == Format.Unknown || (device.CheckFormatSupport(packedFormat) & required) != required)
+                return false;
+
             psCase  = PSCase.RGBPacked2;
             psId   += ((int)psCase).ToString();
+            string offsets = format is AVPixelFormat.BGR444LE or AVPixelFormat.BGR555LE or AVPixelFormat.BGR565LE or AVPixelFormat.X2RGB10LE
+                ? "bgr" : "rgb";
+            psId += offsets;
 
             txtDesc[0].Width    = scfg.txtWidth;
             txtDesc[0].Height   = scfg.txtHeight;
-            txtDesc[0].Format   = srvDesc[0].Format = Format.B4G4R4A4_UNorm;
+            // Some devices allow sampling this format without supporting it as a render target.
+            txtDesc[0].BindFlags = BindFlags.ShaderResource;
+            txtDesc[0].Format   = srvDesc[0].Format = packedFormat;
 
-            string shader;
-            if (scfg.PixelFormat == AVPixelFormat.RGB444LE)
-            {
-                psId += "a";
-                shader = @"
-color = float4(SampleRgb(Texture1, input.Texture, videoUV).rgb, 1.0f);
+            string shader = $@"
+color = float4(SampleRgb(Texture1, input.Texture, videoUV).{offsets}, 1.0f);
 ";
-            }
-            else
-                shader = @"
-color = float4(SampleRgb(Texture1, input.Texture, videoUV).bgr, 1.0f);
-";
-            // TODO: Should transfer it to pixel shader
             if (scfg.ColorRange == ColorRange.Limited)
             {   // RGBLimitedToFull
-                psId += "k";
-                shader += @"
-color.rgb = (color.rgb - rgbOffset) * rgbScale;
-";
+                bool tenBit = packedFormat == Format.R10G10B10A2_UNorm;
+                psId += tenBit ? "k10" : "k";
+                // Limited-range 10-bit RGB uses codes 64 through 940.
+                shader += tenBit ? "color.rgb = (color.rgb - 64.0 / 1023.0) * (1023.0 / 876.0);" :
+                    "color.rgb = (color.rgb - rgbOffset) * rgbScale;";
             }
 
             SetPS(shader, defines);
@@ -735,6 +860,11 @@ color.rgb = (color.rgb - rgbOffset) * rgbScale;
         // GBR(A)
         else if (scfg.PixelPlanes > 2) // Possible Alpha | TBR: Usually transfer func 'Linear' for > 8-bit which requires pow (*?)
         {
+            bool isFloat = scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Float);
+            int depth = scfg.PixelComp0Depth;
+            if (isFloat ? depth is not (16 or 32) : depth > 16)
+                return false;
+
             psCase  = PSCase.RGBPlanar;
             psId   += ((int)psCase).ToString();
 
@@ -765,13 +895,13 @@ color = SampleRgba(input.Texture, videoUV, int4(0, 1, 2, 3), true);
 
             Format  curFormat = Format.R8_UNorm;
             int     maxBits   = 8;
-            if (scfg.PixelComp0Depth > 16)
+            if (isFloat)
             {
-                psId += "a";
-                curFormat   = Format.R32_Float;
-                maxBits     = 32;
+                psId += "F";
+                curFormat   = depth == 16 ? Format.R16_Float : Format.R32_Float;
+                maxBits     = depth;
             }
-            else if (scfg.PixelComp0Depth > 8)
+            else if (depth > 8)
             {
                 psId += "b";
                 curFormat   = Format.R16_UNorm;
@@ -781,11 +911,11 @@ color = SampleRgba(input.Texture, videoUV, int4(0, 1, 2, 3), true);
             for (int i = 0; i < scfg.PixelPlanes; i++)
                 txtDesc[i].Format = srvDesc[i].Format = curFormat;
 
-            if (maxBits - scfg.PixelComp0Depth != 0)
+            if (maxBits != depth)
             {
-                psId += scfg.PixelComp0Depth;
+                psId += depth;
                 shader += @"
-color *= pow(2, " + (maxBits - scfg.PixelComp0Depth) + @");
+color *= pow(2, " + (maxBits - depth) + @");
 ";
             }
 
@@ -809,35 +939,50 @@ color.a = 1.0f;
     }
     bool FLSWGrayConfig()
     {
-        if ((scfg.PixelFormatDesc->flags & (PixFmtFlags.Bitstream | PixFmtFlags.Float)) != 0 ||
-            scfg.PixelComp0Depth is < 8 or > 16)
+        var desc = scfg.PixelFormatDesc;
+        int depth = scfg.PixelComp0Depth;
+        bool isFloat = desc->flags.HasFlag(PixFmtFlags.Float);
+        if (scfg.PixelPlanes != 1 || desc->flags.HasFlag(PixFmtFlags.Bitstream) ||
+            (isFloat ? depth is not (16 or 32) : depth is < 8 or > 16))
             return false;
 
-        // Gray (Single Plane)
+        bool alpha = desc->nb_components == 2;
         psCase  = PSCase.Gray;
         psId   += ((int)psCase).ToString();
+        if (alpha)
+            psId += "A";
 
         txtDesc[0].Width    = scfg.txtWidth;
         txtDesc[0].Height   = scfg.txtHeight;
 
-        string shader = @"
+        string shader = alpha ? @"
+color = SampleRgba(input.Texture, videoUV, int4(0, 0, 0, 1), false);
+" : @"
 color = float4(SampleVideo(Texture1, input.Texture, videoUV).rrr, 1.0f);
 ";
         int maxBits = 8;
-        if (scfg.PixelComp0Depth > 8)
+        if (isFloat)
+        {
+            psId += "F";
+            maxBits = depth;
+            txtDesc[0].Format = srvDesc[0].Format = depth == 16
+                ? (alpha ? Format.R16G16_Float : Format.R16_Float)
+                : (alpha ? Format.R32G32_Float : Format.R32_Float);
+        }
+        else if (depth > 8)
         {
             psId += "x";
             maxBits = 16;
-            txtDesc[0].Format = srvDesc[0].Format = Format.R16_UNorm;
+            txtDesc[0].Format = srvDesc[0].Format = alpha ? Format.R16G16_UNorm : Format.R16_UNorm;
         }
         else
-            txtDesc[0].Format = srvDesc[0].Format = Format.R8_UNorm;
+            txtDesc[0].Format = srvDesc[0].Format = alpha ? Format.R8G8_UNorm : Format.R8_UNorm;
 
-        if (maxBits - scfg.PixelComp0Depth != 0)
+        if (maxBits != depth)
         {
-            psId += scfg.PixelComp0Depth;
+            psId += depth;
             shader += @"
-color.rgb *= pow(2, " + (maxBits - scfg.PixelComp0Depth) + @");
+color.rgb *= pow(2, " + (maxBits - depth) + @");
 ";
         }
 
@@ -845,9 +990,9 @@ color.rgb *= pow(2, " + (maxBits - scfg.PixelComp0Depth) + @");
         if (scfg.ColorRange == ColorRange.Limited)
         {   // RGBLimitedToFull
             psId += "k";
-            shader += @"
-color.rgb = (color.rgb - rgbOffset) * rgbScale;
-";
+            shader += alpha && !isFloat && depth == 16
+                ? "color.rgb = (color.rgb * (257.0 / 256.0) - rgbOffset) * rgbScale;"
+                : "color.rgb = (color.rgb - rgbOffset) * rgbScale;";
         }
 
         SetPS(shader, defines);
@@ -942,7 +1087,7 @@ color.a = YUVToRGBFull(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, floa
         frame = av_frame_alloc();
         return mFrame;
     }
-    VideoFrame FLSWFillPlanes(ref AVFrame* frame)
+    VideoFrame FLSWNewFrame(AVFrame* frame)
     {
         VideoFrame mFrame = new()
         {
@@ -954,6 +1099,12 @@ color.a = YUVToRGBFull(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, floa
         if (isDovi)
             (mFrame.Dovi, mFrame.DoviL1Nits) = FLDoviPrepare(frame);
 
+        return mFrame;
+    }
+
+    VideoFrame FLSWFillPlanes(ref AVFrame* frame)
+    {
+        var mFrame = FLSWNewFrame(frame);
         for (int i = 0; i < scfg.PixelPlanes; i++)
         {
             subData[0].RowPitch     = (uint)frame->linesize[i];
@@ -975,16 +1126,7 @@ color.a = YUVToRGBFull(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, floa
     }
     VideoFrame FLSWFillPlanesFlip(ref AVFrame* frame)
     {   // Negative linesize needs vertical flipping | [Bottom -> Top] data[i] points to last row and we need to move at first (height - 1) rows
-        VideoFrame mFrame = new()
-        {
-            Timestamp   = (long)(frame->pts * scfg.Timebase) - VideoDecoder.Demuxer.StartTime,
-            Texture     = new ID3D11Texture2D            [scfg.PixelPlanes],
-            SRV         = new ID3D11ShaderResourceView   [scfg.PixelPlanes]
-        };
-
-        if (isDovi)
-            (mFrame.Dovi, mFrame.DoviL1Nits) = FLDoviPrepare(frame);
-
+        var mFrame = FLSWNewFrame(frame);
         for (int i = 0; i < scfg.PixelPlanes; i++)
         {
             int stride = frame->linesize[i];
@@ -1005,6 +1147,98 @@ color.a = YUVToRGBFull(float3(Texture1.Sample(Sampler, float2({x}, {y})).r, floa
 
         av_frame_unref(frame);
         return mFrame;
+    }
+
+    int FLSWConvertedPitch(int sourcePitch) => flUploadConversion switch
+    {
+        SWUploadConversion.RGB24 or SWUploadConversion.RGB48 or SWUploadConversion.RGB48Swap16 => sourcePitch / 3 * 4,
+        _ => sourcePitch
+    };
+
+    VideoFrame FLSWFillPlanesConverted(ref AVFrame* frame)
+    {
+        var mFrame = FLSWNewFrame(frame);
+        bool uploaded = false;
+        try
+        {
+            fixed (byte* buffer = flUploadBuffer)
+                for (int i = 0; i < scfg.PixelPlanes; i++)
+                {
+                    int sourcePitch = flUploadSourcePitch[i];
+                    int targetPitch = FLSWConvertedPitch(sourcePitch);
+                    int stride = frame->linesize[i];
+                    int pitch = Math.Abs(stride);
+                    byte* source = (byte*)frame->data[i];
+                    if (source == null || pitch < sourcePitch)
+                        return null;
+
+                    int height = (int)txtDesc[i].Height;
+                    // Keep the memory orientation expected by the renderer's vertical flip.
+                    if (stride < 0)
+                        source += (nint)stride * (height - 1);
+
+                    if (pitch == sourcePitch && sourcePitch == targetPitch)
+                    {
+                        int size = targetPitch * height;
+                        FLSWConvertRow(new(source, size), new(buffer, size));
+                    }
+                    else
+                    {
+                        byte* target = buffer;
+                        for (int y = 0; y < height; y++, source += pitch, target += targetPitch)
+                            FLSWConvertRow(new(source, sourcePitch), new(target, targetPitch));
+                    }
+
+                    subData[0].RowPitch = (uint)targetPitch;
+                    subData[0].DataPointer = (nint)buffer;
+                    mFrame.Texture[i] = device.CreateTexture2D(txtDesc[i], subData);
+                    mFrame.SRV[i] = device.CreateShaderResourceView(mFrame.Texture[i], srvDesc[i]);
+                }
+
+            uploaded = true;
+            return mFrame;
+        }
+        finally
+        {
+            av_frame_unref(frame);
+            if (!uploaded)
+                mFrame.Dispose();
+        }
+    }
+
+    void FLSWConvertRow(ReadOnlySpan<byte> source, Span<byte> target)
+    {
+        switch (flUploadConversion)
+        {
+            case SWUploadConversion.Swap16:
+                BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, ushort>(source), MemoryMarshal.Cast<byte, ushort>(target));
+                break;
+            case SWUploadConversion.Swap32:
+                BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, uint>(source), MemoryMarshal.Cast<byte, uint>(target));
+                break;
+            case SWUploadConversion.RGB24:
+            {
+                var pixels = MemoryMarshal.Cast<byte, uint>(target);
+                for (int i = 0, j = 0; i < pixels.Length; i++, j += 3)
+                    pixels[i] = 0xFF000000u | (uint)source[j] | ((uint)source[j + 1] << 8) | ((uint)source[j + 2] << 16);
+                break;
+            }
+            case SWUploadConversion.RGB48:
+            case SWUploadConversion.RGB48Swap16:
+            {
+                var words = MemoryMarshal.Cast<byte, ushort>(source);
+                var pixels = MemoryMarshal.Cast<byte, ulong>(target);
+                for (int i = 0, j = 0; i < pixels.Length; i++, j += 3)
+                    pixels[i] = 0xFFFF000000000000ul | words[j] | ((ulong)words[j + 1] << 16) | ((ulong)words[j + 2] << 32);
+
+                if (flUploadConversion == SWUploadConversion.RGB48Swap16)
+                {
+                    var targetWords = MemoryMarshal.Cast<byte, ushort>(target);
+                    BinaryPrimitives.ReverseEndianness(targetWords, targetWords);
+                }
+                break;
+            }
+        }
     }
 
     // EL SRVs are lazy: the decoded EL arrives after the BL is cached.

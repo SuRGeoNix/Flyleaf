@@ -475,8 +475,10 @@ public unsafe class VideoStream : StreamBase
         PixelComps      = PixelFormatDesc->comp;
         int componentCount = PixelFormatDesc->nb_components;
         var flags = PixelFormatDesc->flags;
+        bool gray = !flags.HasFlag(PixFmtFlags.Pal) &&
+            (componentCount == 1 || (componentCount == 2 && flags.HasFlag(PixFmtFlags.Alpha)));
         ColorType       = flags.HasFlag(PixFmtFlags.RGB) ? ColorType.RGB :
-            componentCount == 1 && !flags.HasFlag(PixFmtFlags.Pal) ? ColorType.Gray : ColorType.YUV;
+            gray ? ColorType.Gray : ColorType.YUV;
         PixelPlanes     = 0;
         PixelComp0Depth = componentCount > 0 ? PixelComps[0].depth : 0;
         

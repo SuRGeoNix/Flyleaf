@@ -155,7 +155,7 @@ public unsafe partial class Renderer
         d3Input = default;
         supportsFlyleaf = VideoDecoder.HWAccelerated ||
             (!scfg.MixedPlaneStrides && !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) &&
-             (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
+             FLSWUploadFormat(out _) != AVPixelFormat.None);
 
         // Projection is performed by the Flyleaf pixel shader.
         if (Pano360.Enabled)
@@ -299,6 +299,8 @@ public unsafe partial class Renderer
         if (scfg == null)
             return;
 
+        // Restore the default after a format that only permits shader reads.
+        txtDesc[0].BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget;
         var oldVP       = VideoProcessor;
         var vpRequests  = VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.UpdatePS | VPRequestType.UpdateSwapChain; // TBR: we should set them all here as we don't compare with previous states
         var processor = VPSelection(out canFL, out var d3Input);
@@ -347,6 +349,9 @@ public unsafe partial class Renderer
             FLSwsConfig(frame);
             FLConfigureChromaSiting(psCase, ref psData);
         }
+
+        if (flUploadBuffer != null && FillPlanes != FLSWFillPlanesConverted)
+            flUploadBuffer = null;
 
         if (player != null)
         {
