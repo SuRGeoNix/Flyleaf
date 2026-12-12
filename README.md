@@ -1,54 +1,46 @@
-﻿# <img src="Images/Flyleaf_TitleBar_128.png" width="32"> *lyleaf*
+# <img src="Images/Flyleaf_TitleBar_128.png" width="32" alt=""> *Flyleaf*
 
-**High-performance Windows media player & .NET media engine**
-
-Powered by **FFmpeg and DirectX**, Flyleaf combines a standalone media player with a powerful .NET playback library for WPF, WinUI and WinForms. Hardware-accelerated playback, advanced HDR and Dolby Vision support, and flexible UI controls are at its core.
+**Windows media player & .NET media engine powered by FFmpeg and DirectX**
 
 [![Flyleaf](https://img.shields.io/github/v/release/SuRGeoNix/Flyleaf?filter=flyleaf-v%2A&sort=date&label=Flyleaf)](https://github.com/SuRGeoNix/Flyleaf/releases/latest)
 [![FlyleafLib](https://img.shields.io/nuget/v/FlyleafLib?label=FlyleafLib)](https://www.nuget.org/packages/FlyleafLib)
 [![FlyleafME](https://img.shields.io/nuget/vpre/FlyleafME?label=FlyleafME)](https://www.nuget.org/packages/FlyleafME)
 
-**[Download Flyleaf](https://github.com/SuRGeoNix/Flyleaf/releases/latest)** · **[Get FlyleafLib on NuGet](https://www.nuget.org/packages/FlyleafLib)** · [Documentation](https://github.com/SuRGeoNix/Flyleaf/wiki) · [Samples](https://github.com/SuRGeoNix/Flyleaf/tree/master/Samples)
+**[Download](https://github.com/SuRGeoNix/Flyleaf/releases/latest)** · [Documentation](https://github.com/SuRGeoNix/Flyleaf/wiki) · [Samples](https://github.com/SuRGeoNix/Flyleaf/tree/master/Samples)
 
 ![Flyleaf](Images/Flyleafv3.12.png)
 
-## Downloads & Packages
+## Packages
 
-### Flyleaf — Media Player
+### FlyleafLib — Media Engine
 
-A standalone Windows media player with hardware-accelerated playback, HDR/Dolby Vision support, playlists, subtitles, and configurable playback controls.
-
-**[Download latest release](https://github.com/SuRGeoNix/Flyleaf/releases/latest)** · [All GitHub releases](https://github.com/SuRGeoNix/Flyleaf/releases)
+The core .NET media library for applications that need fast, flexible audio and video playback through FFmpeg and DirectX.
 
 ### UI Controls
 
+**FlyleafHost** is the core video host control and ships with FlyleafLib for WPF and WinForms. For WinUI, install the separate `FlyleafLib.Controls.WinUI` NuGet package. **FlyleafME** is a higher-level WPF control built on FlyleafHost, with customizable playback controls, overlays, and panels.
+
 | Package | Description | Links |
-|---|---|---|
-| **FlyleafME** | Modern, customizable WPF Media Element control (.NET 10) | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafME#releasenotes-body-tab) · [Quick start](FlyleafME/README.md) |
-| **FlyleafME Legacy** (`FlyleafLib.Controls.WPF`) | Original WPF Media Element control | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Controls.WPF#releasenotes-body-tab) |
-| **FlyleafHost.WinUI** (`FlyleafLib.Controls.WinUI`) | Hardware-accelerated WinUI media surface | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Controls.WinUI#releasenotes-body-tab) |
+| --- | --- | --- |
+| **FlyleafME** | Modern, customizable WPF Media Element control (.NET 10) | [NuGet](https://www.nuget.org/packages/FlyleafME#releasenotes-body-tab) · [Quick start](FlyleafME/README.md) |
+| **FlyleafME Legacy** (`FlyleafLib.Controls.WPF`) | Original WPF Media Element control | [NuGet](https://www.nuget.org/packages/FlyleafLib.Controls.WPF#releasenotes-body-tab) |
+| **FlyleafHost.WinUI** (`FlyleafLib.Controls.WinUI`) | Hardware-accelerated WinUI media surface | [NuGet](https://www.nuget.org/packages/FlyleafLib.Controls.WinUI#releasenotes-body-tab) |
 
 ### Plugins
 
 Extend FlyleafLib with support for web media, torrents and subtitle services. Each plugin is distributed separately through NuGet.
 
 | Plugin | Description | Links |
-|---|---|---|
-| **YTDLP** | Play web media through yt-dlp, with optional browser cookie integration | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.YTDLP#releasenotes-body-tab) · [GitHub](https://github.com/SuRGeoNix/Flyleaf.Plugins.YTDLP) |
-| **BitSwarm** | Stream media directly from torrents without downloading them completely | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.BitSwarm#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/BitSwarm) · [BitSwarm](https://github.com/SuRGeoNix/BitSwarm) |
-| **LibAss** | Render styled SRT and ASS/SSA subtitles, including embedded tracks | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.LibAss#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/LibAss) |
-| **OpenSubtitlesOrg** | Search for and download subtitles online | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.OpenSubtitlesOrg#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/OpenSubtitlesOrg) |
-| **SubtitlesConverter** | Detect and convert subtitle encodings to UTF-8 | [NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib.Plugins.SubtitlesConverter#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/SubtitlesConverter) |
-
-### FlyleafLib — Media Engine
-
-The core .NET media library for applications that need fast, flexible audio and video playback through FFmpeg and DirectX.
-
-**[NuGet / Release notes](https://www.nuget.org/packages/FlyleafLib#releasenotes-body-tab)**
+| --- | --- | --- |
+| **YTDLP** | Play web media through yt-dlp with optional browser cookies | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.YTDLP#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf.Plugins.YTDLP) |
+| **BitSwarm** | Stream media from torrents while they download | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.BitSwarm#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/BitSwarm) · [BitSwarm](https://github.com/SuRGeoNix/BitSwarm) |
+| **LibAss** | Render styled SRT and ASS/SSA subtitles, including embedded tracks | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.LibAss#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/LibAss) |
+| **OpenSubtitlesOrg** | Search for and download subtitles online | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.OpenSubtitlesOrg#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/OpenSubtitlesOrg) |
+| **SubtitlesConverter** | Detect and convert subtitle encodings to UTF-8 | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.SubtitlesConverter#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/SubtitlesConverter) |
 
 ## Overview
 
-✅ **Play Everything** <sub>(Audio, Videos, Images, Playlists over any Protocol)</sub>
+✅ **Play Everything** <sub>(Audio, videos, images, and playlists from local and network sources)</sub>
 
 - *Extends FFmpeg's supported protocols and formats with additional plugins <sub>(YTDLP, BitSwarm)</sub>*
 - *Accepts Custom I/O Streams and Plugins to handle non-standard protocols / formats*
@@ -57,42 +49,59 @@ The core .NET media library for applications that need fast, flexible audio and 
 - *Coded from scratch to gain the best possible performance with FFmpeg & DirectX using video acceleration and custom pixel shaders*
 - *Threading implementation with efficient cancellation which allows fast open, play, pause, stop, seek and stream switching*
 
-✅ **Develop it Easy**
+✅ **Embed in Your App**
 - *Provides a DPI aware, hardware accelerated Direct3D Surface (FlyleafHost) which can be hosted as normal control to your application and easily develop above it your own transparent overlay content*
 - *All the implementation uses UI notifications (PropertyChanged / ObservableCollection etc.) so you can use it as a ViewModel directly*
-- *For WPF, FlyleafME provides a composable playback UI with customizable controls and panels. [FlyleafME quick start](FlyleafME/README.md)*
+- *For WPF, FlyleafME provides a composable playback UI with customizable controls and panels*
 
 ## Features
 
 ### *FFmpeg*
-- *HLS Live Seeking <sub>Supports seeking in live HLS streams</sub>*
-- *Custom FFmpeg Builds <sub>Based on FFmpeg master (post-9.1 Gauss), with Flyleaf-specific optimizations and patches</sub>*
-- *Additional Patches <sub>HLS persistent HTTP/HTTPS connections, Windows Schannel TLS 1.3, and MPEG-TS HEVC seeking</sub>*
+- *HLS Live Seeking <sub>Seek within the available live HLS window when enabled with a supported FFmpeg build</sub>*
+- *Custom FFmpeg Builds <sub>Optional builds with Flyleaf-specific optimizations and patches for persistent HTTP/HTTPS connections in HLS, Windows Schannel TLS 1.3, and MPEG-TS HEVC seeking. See [Flyleaf FFmpeg Releases](https://github.com/SuRGeoNix/FFmpeg/releases) for recommended binaries and patch details.</sub>*
 - *Capture Devices <sub>Pass the format, input and options with a single URL, e.g. fmt://gdigrab?desktop&framerate=30</sub>*
-- *FFmpeg ABI <sub>Uses [Flyleaf.FFmpeg.ABI](https://github.com/SuRGeoNix/Flyleaf.FFmpeg.ABI) bindings; use a compatible version for your FFmpeg binaries</sub>*
-- *Recommended binaries and patch details: [Flyleaf FFmpeg Releases](https://github.com/SuRGeoNix/FFmpeg/releases)*
+- *FFmpeg ABI <sub>FlyleafLib can use any Windows shared FFmpeg build compatible with its [Flyleaf.FFmpeg.ABI](https://github.com/SuRGeoNix/Flyleaf.FFmpeg.ABI) bindings</sub>*
 ### *Playback*
 - *Open / Play / Pause / Stop*
-- *Speed / Reverse / Zero-Low Latency*
+- *Playback Speed / Reverse Playback*
+- *Low-Latency Playback <sub>(Configurable live latency limits, such as a 500 ms maximum, with playback speed correction)</sub>*
+- *Zero-Latency Playback <sub>(Presents the latest available live video frame as soon as it is decoded)</sub>*
 - *Seek Backward / Forward <sub>(Short / Medium / Large Step)</sub>*
 - *Seek to Time / Seek to Frame / Seek to Chapter / Frame Stepping*
 ### *Video*
-- *Enable / Disable*
-- *Device Preference*
-- *Aspect Ratio <sub>(Keep / Fill / Custom)</sub>*
-- *Deinterlace <sub>(D3D11VP only - Supports double rate)</sub>*
-- *Advanced HDR10 / HDR10+ / HLG / Dolby Vision <sub>(FlyleafVP only - All Dovi Profiles including L1/L3, L2/L8 trims, 7 FEL)</sub>*
-- *Embedded ICC Profiles <sub>(FlyleafVP only)</sub>*
-- *Pan Move / Zoom / Rotate / HFlip-VFlip / Cropping*
-- *Record / Snapshot*
-- *Super Resolution <sub>(D3D11VP only - Nvidia / Intel)</sub>*
-- *360° Panoramic <sub>(FlyleafVP only)</sub>*
-- *Video Acceleration*
-- *Video Filters <sub>(Brightness / Contrast / Hue / Saturation)</sub>*
+- *Video Output <sub>(Enable / Disable, GPU Adapter Selection, VSync)</sub>*
 - *Video Processors <sub>(FlyleafVP / D3D11VP / SwsScale)</sub>*
-- *VSync*
-- *Zero-Copy <sub>(Crops with vertex shader)</sub>*
+- *Hardware-Accelerated Decoding & Zero-Copy Rendering <sub>(Cropping with vertex shaders)</sub>*
+- *Deinterlacing <sub>(D3D11VP only - Supports double rate)</sub>*
+- *360° Video & Fisheye Dewarping <sub>(FlyleafVP only)</sub>*
+  - Equirectangular *<sub>(sphere view)</sub>*
+  - Single-lens fisheye dewarping with sphere and panorama views, plus independently navigable quad sphere and quad panorama views
+  - Side-by-side dual-lens fisheye dewarping with sphere and full-sphere panorama views
+- *HDR playback <sub>(FlyleafVP only)</sub>*
+  - **Display-aware HDR pipeline** with automatic or configurable target black and peak luminance, from tone mapping through output encoding. Native HDR uses linear scRGB, and SDR output uses inverse BT.1886.
+  - **IPTPQc4 gamut mapping** with a display-aware 3D LUT for perceptual BT.2020-to-BT.709 conversion on the SDR path
+  - **HDR10 / HDR10+** with HDR Detect to measure frame luminance for dynamic PQ spline tone mapping
+  - **HLG** uses BT.2100-3 system gamma calculated from the target display’s peak luminance, with the extended-range formula below 400 or above 2,000 nits
+  - **Dolby Vision** with RPU-based picture reconstruction for supported variants of Profiles 5, 7, 8, and 10 (AV1)
+    - Profile 7 Full Enhancement Layer (FEL) reconstruction
+    - CM 2.9 and CM 4.x support, including L1/L3 luminance metadata, L2/L8 trims, L5 active area, and L9/L10 source gamut and target display metadata
+    - HDR Detect measures luminance when Dolby Vision luminance metadata is unavailable or when HDR Detect is explicitly selected
+  - See [Flyleaf HDR Engineering](https://github.com/SuRGeoNix/Flyleaf-HDR-Engineering) for the pipeline design, implementation details, and validation
+- *Scaling & Super Resolution*
+  - Upscaling with Bilinear or Catmull–Rom <sub>(FlyleafVP only)</sub>
+  - Downscaling with Bilinear or Area <sub>(FlyleafVP only)</sub>
+  - Super Resolution <sub>(D3D11VP only - NVIDIA / Intel)</sub>
+- *Chroma Siting <sub>(Aligns chroma samples in subsampled YUV using source metadata, with left siting as the default)</sub>*
+- *Embedded ICC Profiles <sub>(FlyleafVP only)</sub>*
+- *Video Framing*
+  - Video Size <sub>(Fit to Window with Keep / Fill / Custom aspect ratio, or Original Size)</sub>
+  - Panning & Zooming <sub>(Drag to reposition the picture, or zoom in and out)</sub>
+  - Mirroring (Horizontal / Vertical Flip) <sub>(FlyleafVP only)</sub>
+  - Rotation
+  - Cropping
+- *Video Filters <sub>(Brightness / Contrast / Hue / Saturation)</sub>*
 - *Split-Frame / Alpha Packing <sub>(FlyleafVP only - Special technique to support alpha with hardware acceleration)</sub>*
+- *Recording & Snapshots*
 ### *Audio*
 - *Enable / Disable*
 - *Device Preference*
@@ -104,6 +113,9 @@ The core .NET media library for applications that need fast, flexible audio and 
 - *Enable / Disable*
 - *Add / Remove Delay <sub>(Short / Large Step)</sub>*
 - *Bitmap Subtitles support*
+- *Built-in synchronized lyrics for audio playback <sub>(LRC and Enhanced LRC)</sub>*
+  - Load `.lrc` files directly or discover matching sidecars such as `Song.lrc` next to `Song.mp3` when local subtitle search is enabled
+  - Enhanced LRC exposes the active word or syllable through `Player.Subtitles.ActiveLyricSpan` for karaoke-style highlighting
 - *Styled ASS/SSA and SRT rendering <sub>LibAss plugin</sub>*
 - *Advanced Character Detection and Convert to UTF-8 <sub>SubtitlesConverter plugin</sub>*
 - *Languages support <sub>System's default languages as priorities for subtitles streams</sub>*
@@ -161,13 +173,13 @@ Once downloaded, open `FlyleafLib.sln` in Visual Studio to build the library and
 
 > **Repository history update (November 2026):** Git history was rewritten to remove obsolete binaries and media assets, reducing packed storage by approximately 98.5%. If you cloned or forked Flyleaf before the rewrite, a fresh clone is recommended. Existing forks or branches based on the old history may need to be recreated or rebased.
 
-## Thanks to
+## Acknowledgments
 
 *Flyleaf wouldn't exist without them!*
 * *For the Core*
   * ***[FFmpeg](http://ffmpeg.org/)*** / ***[Flyleaf.FFmpeg.ABI](https://github.com/SuRGeoNix/Flyleaf.FFmpeg.ABI)***
-  * DirectX / ***[Vortice](https://github.com/amerkoleci/Vortice.Windows)***
-  * *Major open source media players* ***[FFplay](https://github.com/FFmpeg/FFmpeg/blob/master/fftools/ffplay.c)***, ***[Kodi](https://github.com/xbmc/xbmc)***, ***[Libplacebo](https://github.com/haasn/libplacebo)***, ***[MPCVR](https://github.com/Aleksoid1978/VideoRenderer/)***, ***[MPV](https://github.com/mpv-player/mpv)***, ***[VLC](https://github.com/videolan/vlc)***
+  * ***[Vortice](https://github.com/amerkoleci/Vortice.Windows)***
+  * *Major open source media players and renderers* ***[FFplay](https://github.com/FFmpeg/FFmpeg/blob/master/fftools/ffplay.c)***, ***[Kodi](https://github.com/xbmc/xbmc)***, ***[Libplacebo](https://github.com/haasn/libplacebo)***, ***[MPCVR](https://github.com/Aleksoid1978/VideoRenderer/)***, ***[MPV](https://github.com/mpv-player/mpv)***, ***[VLC](https://github.com/videolan/vlc)***
 
 * *For the Plugins*
   * ***[BitSwarm](https://github.com/SuRGeoNix/BitSwarm)***
