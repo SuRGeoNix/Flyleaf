@@ -105,7 +105,7 @@ public unsafe partial class Renderer
             {
                 var style = player.Subtitles.RenderStyle;
                 if (decoder.SubtitlesStream?.CodecID == AVCodecID.Subrip)
-                    pluginView = SubRipViewport(videoView, ControlWidth, ControlHeight, style.WithinVideo);
+                    pluginView = SubRipViewport(videoView, ControlWidth, ControlHeight, style);
 
                 if (pluginView.Width >= 1 && pluginView.Height >= 1)
                 {
@@ -183,14 +183,16 @@ public unsafe partial class Renderer
         pluginOverlay = overlay;
     }
 
-    static Viewport SubRipViewport(Viewport video, int width, int height, bool withinVideo)
+    static Viewport SubRipViewport(Viewport video, int width, int height, SubtitlesRenderStyle style)
     {
-        if (!withinVideo)
-            return new Viewport(0, 0, width, height);
-
-        float left = Math.Max(0, video.X), top = Math.Max(0, video.Y);
-        float right = Math.Min(width, video.X + video.Width), bottom = Math.Min(height, video.Y + video.Height);
-        return new Viewport(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+        float left = style.WithinVideo ? Math.Max(0, video.X) : 0;
+        float top = style.WithinVideo ? Math.Max(0, video.Y) : 0;
+        float right = style.WithinVideo ? Math.Min(width, video.X + video.Width) : width;
+        float bottom = style.WithinVideo ? Math.Min(height, video.Y + video.Height) : height;
+        double percentage = double.IsFinite(style.MaxWidthPercentage) ? Math.Clamp(style.MaxWidthPercentage, 10, 100) : 100;
+        float availableWidth = Math.Max(0, right - left);
+        float subtitleWidth = availableWidth * (float)(percentage / 100);
+        return new Viewport(left + (availableWidth - subtitleWidth) / 2, top, subtitleWidth, Math.Max(0, bottom - top));
     }
 
     float SubtitleOverlayLift(List<SubtitleTexture> textures, Viewport viewport)

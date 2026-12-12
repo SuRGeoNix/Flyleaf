@@ -143,7 +143,6 @@ public partial class FlyleafME
                     view.rightDock.Content is FlyleafPanel { PinnedInFullscreen: false }) view.UpdateDockLayout();
                 view.Player?.Activity.RefreshFullActive();
                 view.FullScreenChanged?.Invoke(view, EventArgs.Empty);
-                view.ShowOSD(view.IsFullScreen ? "Full screen" : "Windowed");
             }));
     public bool IsFullScreen { get => (bool)GetValue(IsFullScreenProperty); set => SetValue(IsFullScreenProperty, value); }
 

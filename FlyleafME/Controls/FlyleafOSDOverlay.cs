@@ -14,6 +14,7 @@ public sealed class FlyleafOSDOverlay : Border
     readonly DispatcherTimer timer;
     static readonly FlyleafOSDOptions defaults = new();
     bool errorMessage, statusMessage;
+    double viewWidth;
     public string Message => message.Text;
     public FlyleafOSDOverlay()
     {
@@ -35,10 +36,16 @@ public sealed class FlyleafOSDOverlay : Border
     {
         if (Dispatcher.CheckAccess()) ApplyOptions(); else Dispatcher.BeginInvoke(new Action(ApplyOptions));
     }
+    internal void SetViewWidth(double width)
+    {
+        viewWidth = width;
+        message.FontSize = (Options ?? defaults).GetFontSize(width);
+    }
+
     void ApplyOptions()
     {
         var o = Options ?? defaults;
-        message.FontSize = o.FontSize;
+        message.FontSize = o.GetFontSize(viewWidth);
         HorizontalAlignment = o.Position is FlyleafOSDPosition.TopLeft or FlyleafOSDPosition.BottomLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         VerticalAlignment = o.Position is FlyleafOSDPosition.TopLeft or FlyleafOSDPosition.TopRight ? VerticalAlignment.Top : VerticalAlignment.Bottom;
         if (errorMessage ? !o.ShowErrors : statusMessage ? !o.ShowStatus : !o.Enabled) Clear();

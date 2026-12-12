@@ -163,6 +163,7 @@ public partial class MainWindow : Window
         });
         InitializeDownloads();
         PlaybackBar.MediaElement = MediaElement;
+        PlaybackBar.SeekPreviewMinimumWindowHeightProvider = GetMinimumSeekPreviewWindowHeight;
         App.Instance.Profiles.Observe(Profile);
         Activated += PlayerWindow_Activated;
         Closing += (_, e) =>
@@ -683,11 +684,7 @@ public partial class MainWindow : Window
 
     void ApplyVideoWindowRatio()
     {
-        if (!App.Instance.Config.Window.KeepWindowRatioOnResize ||
-            WindowState != WindowState.Normal || MediaElement.IsFullScreen || !Player.Video.IsOpened ||
-            windowSource == null) return;
-        double ratio = MediaElement.CurResizeRatio;
-        if (!double.IsFinite(ratio) || ratio <= 0) return;
+        if (windowSource == null || !TryGetWindowResizeRatio(out double ratio)) return;
         IntPtr hwnd = windowSource.Handle;
         if (!GetWindowRect(hwnd, out var window) || !GetClientRect(hwnd, out var client)) return;
         var monitorInfo = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -696,12 +693,11 @@ public partial class MainWindow : Window
         if (preferredLandscapeWidth == 0) preferredLandscapeWidth = MediaElement.Host.ActualWidth;
         if (preferredPortraitHeight == 0) preferredPortraitHeight = MediaElement.Host.ActualHeight;
         var (frameWidth, frameHeight) = GetRatioFrameSize(window, client, dpi);
+        var (minWidth, minHeight) = GetMinimumRatioViewportSize(frameWidth, frameHeight, dpi);
         var work = monitorInfo.Work;
         var size = WindowRatioSizing.Constrain(
             (int)Math.Round(preferredLandscapeWidth * dpi.DpiScaleX),
-            (int)Math.Round(preferredPortraitHeight * dpi.DpiScaleY), ratio >= 1 ? 2 : 6, ratio,
-            Math.Max((int)Math.Ceiling(400 * dpi.DpiScaleX), (int)Math.Ceiling(MinWidth * dpi.DpiScaleX) - frameWidth),
-            Math.Max(1, (int)Math.Ceiling(MinHeight * dpi.DpiScaleY) - frameHeight),
+            (int)Math.Round(preferredPortraitHeight * dpi.DpiScaleY), ratio >= 1 ? 2 : 6, ratio, minWidth, minHeight,
             Math.Max(1, (int)Math.Min(work.Right - work.Left, MaxWidth * dpi.DpiScaleX) - frameWidth),
             Math.Max(1, (int)Math.Min(work.Bottom - work.Top, MaxHeight * dpi.DpiScaleY) - frameHeight));
         int width = size.Width + frameWidth, height = size.Height + frameHeight;
@@ -712,15 +708,10 @@ public partial class MainWindow : Window
 
     bool ConstrainWindowRatio(IntPtr hwnd, int edge, IntPtr rectangle)
     {
-        if (!App.Instance.Config.Window.KeepWindowRatioOnResize ||
-            WindowState != WindowState.Normal || MediaElement.IsFullScreen ||
-            !Player.Video.IsOpened || edge < 1 || edge > 8)
+        if (edge < 1 || edge > 8 || !TryGetWindowResizeRatio(out double ratio))
             return false;
 
-        // FlyleafHost receives renderer ratio changes, including crop and rotation.
-        double ratio = MediaElement.CurResizeRatio;
-        if (!double.IsFinite(ratio) || ratio <= 0 ||
-            !GetWindowRect(hwnd, out var window) || !GetClientRect(hwnd, out var client))
+        if (!GetWindowRect(hwnd, out var window) || !GetClientRect(hwnd, out var client))
             return false;
 
         var bounds = Marshal.PtrToStructure<RectNative>(rectangle);
@@ -730,6 +721,7 @@ public partial class MainWindow : Window
 
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
         var (frameWidth, frameHeight) = GetRatioFrameSize(window, client, dpi);
+        var (minWidth, minHeight) = GetMinimumRatioViewportSize(frameWidth, frameHeight, dpi);
         bool moveLeft = edge is 1 or 4 or 7;
         bool moveTop = edge is 3 or 4 or 5;
         int maxWidth = moveLeft ? bounds.Right - monitorInfo.Work.Left : monitorInfo.Work.Right - bounds.Left;
@@ -737,9 +729,7 @@ public partial class MainWindow : Window
         maxWidth = Math.Min(maxWidth, (int)Math.Min(int.MaxValue, MaxWidth * dpi.DpiScaleX));
         maxHeight = Math.Min(maxHeight, (int)Math.Min(int.MaxValue, MaxHeight * dpi.DpiScaleY));
         var size = WindowRatioSizing.Constrain(
-            bounds.Right - bounds.Left - frameWidth, bounds.Bottom - bounds.Top - frameHeight, edge, ratio,
-            Math.Max((int)Math.Ceiling(400 * dpi.DpiScaleX), (int)Math.Ceiling(MinWidth * dpi.DpiScaleX) - frameWidth),
-            Math.Max(1, (int)Math.Ceiling(MinHeight * dpi.DpiScaleY) - frameHeight),
+            bounds.Right - bounds.Left - frameWidth, bounds.Bottom - bounds.Top - frameHeight, edge, ratio, minWidth, minHeight,
             Math.Max(1, maxWidth - frameWidth), Math.Max(1, maxHeight - frameHeight));
 
         if (moveLeft) bounds.Left = bounds.Right - size.Width - frameWidth;
@@ -749,6 +739,31 @@ public partial class MainWindow : Window
         Marshal.StructureToPtr(bounds, rectangle, false);
         return true;
     }
+
+    bool TryGetWindowResizeRatio(out double ratio)
+    {
+        // FlyleafHost receives renderer ratio changes, including crop and rotation.
+        ratio = MediaElement.CurResizeRatio;
+        return App.Instance.Config.Window.KeepWindowRatioOnResize && WindowState == WindowState.Normal &&
+            !MediaElement.IsFullScreen && Player.Video.IsOpened && double.IsFinite(ratio) && ratio > 0;
+    }
+
+    int GetMinimumSeekPreviewWindowHeight()
+    {
+        var dpi = Media.VisualTreeHelper.GetDpi(this);
+        if (windowSource is not { IsDisposed: false } source || !TryGetWindowResizeRatio(out double ratio) ||
+            !GetWindowRect(source.Handle, out var window) || !GetClientRect(source.Handle, out var client))
+            return (int)Math.Ceiling(MinHeight * dpi.DpiScaleY);
+
+        var (frameWidth, frameHeight) = GetRatioFrameSize(window, client, dpi);
+        var (minWidth, minHeight) = GetMinimumRatioViewportSize(frameWidth, frameHeight, dpi);
+        var size = WindowRatioSizing.Constrain(0, 0, 6, ratio, minWidth, minHeight, int.MaxValue, int.MaxValue);
+        return size.Height + frameHeight;
+    }
+
+    (int Width, int Height) GetMinimumRatioViewportSize(int frameWidth, int frameHeight, DpiScale dpi)
+        => (Math.Max((int)Math.Ceiling(400 * dpi.DpiScaleX), (int)Math.Ceiling(MinWidth * dpi.DpiScaleX) - frameWidth),
+            Math.Max(1, (int)Math.Ceiling(MinHeight * dpi.DpiScaleY) - frameHeight));
 
     (int Width, int Height) GetRatioFrameSize(RectNative window, RectNative client, DpiScale dpi)
     {
@@ -954,7 +969,7 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Text.Json.JsonException or NotSupportedException)
         {
             System.Diagnostics.Trace.TraceError(ex.ToString());
-            if (IsLoaded) MediaElement.ShowOSD("Could not retain profile changes.");
+            if (IsLoaded) MediaElement.ShowError("Could not retain profile changes.");
         }
     }
 

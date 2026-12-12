@@ -56,10 +56,19 @@ public abstract class FlyleafTextOptionsEditor : StackPanel
         => Entry(title, () => read().ToString("0.###", CultureInfo.CurrentCulture), text =>
         { if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value)) throw new ArgumentException("Enter a number."); write(value); }, 76);
     protected void Toggle(string title, Func<bool> read, Action<bool> write)
+        => Toggle(title, read, write, null);
+
+    protected void Toggle(string title, Func<bool> read, Action<bool> write, string? description)
     {
         var check = new CheckBox { Content = title, Margin = new Thickness(0, 6, 0, 6) }; check.SetResourceReference(StyleProperty, "FlyleafME.CheckBoxStyle");
         check.Click += (_, _) => { if (!Updating) Apply(() => write(check.IsChecked == true)); };
         refreshers.Add(() => check.IsChecked = read()); Children.Add(check);
+        if (description != null)
+        {
+            var help = Text(description, true);
+            help.Margin = new Thickness(24, 0, 0, 4);
+            Children.Add(help);
+        }
     }
     protected void Choice<T>(string title, IEnumerable<T> choices, Func<T> read, Action<T> write)
     {
@@ -124,7 +133,7 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
         font.KeyDown += (_, e) => { if (e.Key == Key.Enter) { CommitFont(); e.Handled = true; } };
         font.SelectionChanged += (_, _) => { if (!Updating && font.SelectedItem is string family) Apply(() => o.FontFamily = family); };
         RefreshWith(() => { if (!font.IsKeyboardFocusWithin) font.Text = o.FontFamily; }); Row("Font", font);
-        Number("Size", () => o.FontSize, v => o.FontSize = v);
+        Number("Size (DIP)", () => o.FontSize, v => o.FontSize = v);
         Toggle("Bold", () => o.Bold, v => o.Bold = v); Toggle("Italic", () => o.Italic, v => o.Italic = v);
         var bold = (CheckBox)Children[^2]; var italic = (CheckBox)Children[^1];
         Children.Remove(bold); Children.Remove(italic); bold.Margin = new Thickness(0, 6, 12, 6);
@@ -133,9 +142,11 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
         Color("Outline color", () => o.OutlineColor, v => o.OutlineColor = v);
         Number("Outline", () => o.OutlineThickness, v => o.OutlineThickness = v);
         Number("Bottom offset", () => o.BottomOffset, v => o.BottomOffset = v);
+        Number("Max width (%)", () => o.MaxWidthPercentage, v => o.MaxWidthPercentage = v);
         Toggle("Keep inside video", () => o.WithinVideo, v => o.WithinVideo = v);
         Toggle("Format WebVTT captions", () => o.FormatWebVttCaptions, v => o.FormatWebVttCaptions = v);
-        Children.Add(Text("Size, outline and offset scale with the playback area. Text subtitles only; bitmap subtitles keep their own appearance.", true));
+        Children.Add(Text("For basic text and SubRip, size, outline and offset use the entered values at a playback width of 1,920 DIP. They scale in proportion to the width, within 40–200% of those values.", true));
+        Children.Add(Text("Max width uses the visible video area when Keep inside video is on and the full playback view otherwise.", true));
         var preview = new FlyleafSubtitleText { Text = ">> Did you hear that?\n[door closes]", Options = o, IsWebVtt = true, Height = 125 };
         Children.Add(new Border { Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 44, 53)), Child = preview, Margin = new Thickness(0, 10, 0, 8), ClipToBounds = true });
         if (ShowResetButton)
@@ -156,6 +167,7 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
             var defaults = new FlyleafSubtitleOptions();
             o.FontFamily = defaults.FontFamily; o.FontSize = defaults.FontSize; o.Bold = defaults.Bold; o.Italic = defaults.Italic;
             o.Color = defaults.Color; o.OutlineColor = defaults.OutlineColor; o.OutlineThickness = defaults.OutlineThickness; o.BottomOffset = defaults.BottomOffset; o.WithinVideo = defaults.WithinVideo;
+            o.MaxWidthPercentage = defaults.MaxWidthPercentage;
             o.FormatWebVttCaptions = defaults.FormatWebVttCaptions;
         });
     }
@@ -177,21 +189,32 @@ public sealed class FlyleafOSDOptionsEditor : FlyleafTextOptionsEditor
     void Build()
     {
         Begin(); if (Options is not { } o) return;
-        Toggle("Show action messages", () => o.Enabled, v => o.Enabled = v);
-        Toggle("Show playback status", () => o.ShowStatus, v => o.ShowStatus = v);
-        Toggle("Show error messages", () => o.ShowErrors, v => o.ShowErrors = v);
+        Toggle("Show action confirmations", () => o.Enabled, v => o.Enabled = v,
+            "Volume, speed, track changes and saved snapshots.");
+        Toggle("Show playback status", () => o.ShowStatus, v => o.ShowStatus = v,
+            "Opening, seeking, buffering, paused and ended.");
+        Toggle("Show errors", () => o.ShowErrors, v => o.ShowErrors = v,
+            "Failures such as media that could not open or a seek that failed.");
         Choice("Time display", Enum.GetValues<FlyleafVisibilityPolicy>(), () => o.TimeDisplay, v => o.TimeDisplay = v);
         Children.Add(Text("Auto shows playback time during mouse or keyboard activity and seeking while the playback bar is hidden. Static images have no playback clock. Recording keeps a separate REC indicator.", true));
         Toggle("Show milliseconds", () => o.ShowMilliseconds, v => o.ShowMilliseconds = v);
         Choice("Queue display", Enum.GetValues<FlyleafVisibilityPolicy>(), () => o.QueueDisplay, v => o.QueueDisplay = v);
         Children.Add(Text("Auto shows the queue position and title during activity and temporarily when changing items. Always keeps them visible; Never hides them. Only queues with more than one item are shown.", true));
         Number("Duration · s", () => o.DurationSeconds, v => o.DurationSeconds = v);
-        Children.Add(Text("Duration applies to timed action and status messages and automatic queue feedback, not ongoing playback operations or errors.", true));
-        Number("Text size", () => o.FontSize, v => o.FontSize = v);
+        Children.Add(Text("How long action confirmations and brief statuses stay visible.", true));
+        Number("Text size (DIP)", () => o.FontSize, v => o.FontSize = v);
+        Children.Add(Text("One DIP is one pixel at 100% Windows display scaling.", true));
+        Toggle("Scale text with playback view", () => o.ScaleTextWithView, v => o.ScaleTextWithView = v);
+        var sizing = Text("", true);
+        sizing.Margin = new Thickness(24, 0, 0, 4);
+        Children.Add(sizing);
+        RefreshWith(() => sizing.Text = o.ScaleTextWithView
+            ? $"At a playback width of {FlyleafOSDOptions.ReferenceViewWidth:N0} DIP, text uses the entered size. It scales in proportion to the width, between {o.MinScaledFontSize:0.##} and {o.MaxScaledFontSize:0.##} DIP."
+            : $"Text stays at the entered size. Turn on scaling to use that size at a playback width of {FlyleafOSDOptions.ReferenceViewWidth:N0} DIP.");
         var positions = Enum.GetValues<FlyleafOSDPosition>().Select(p => new PositionChoice(p, FlyleafPluginOptionDescriptions.Label(p.ToString()))).ToArray();
         Choice("Messages", positions, () => positions.Single(p => p.Value == o.Position), v => o.Position = v.Value);
         Choice("Clock / queue position", positions, () => positions.Single(p => p.Value == o.ClockPosition), v => o.ClockPosition = v.Value);
-        Children.Add(Text("The Messages position applies to status and action messages, which are displayed independently. Queue information, clock and recording share a corner. Errors always appear in the center; transient errors time out after 7 seconds or clear on recovery. Blocking errors remain until recovery or dismissal.", true));
+        Children.Add(Text("Action confirmations and playback status share a corner. The clock, queue and REC indicator share another position setting. Errors appear in the center.", true));
         var preview = Button("Preview message"); preview.HorizontalAlignment = HorizontalAlignment.Left; preview.Margin = new Thickness(0, 8, 0, 0);
         RefreshWith(() => preview.IsEnabled = o.Enabled);
         preview.Click += (_, _) => PreviewRequested?.Invoke(this, EventArgs.Empty); Children.Add(preview);
@@ -215,6 +238,7 @@ public sealed class FlyleafOSDOptionsEditor : FlyleafTextOptionsEditor
             o.Enabled = defaults.Enabled;
             o.DurationSeconds = defaults.DurationSeconds;
             o.FontSize = defaults.FontSize;
+            o.ScaleTextWithView = defaults.ScaleTextWithView;
             o.Position = defaults.Position;
             o.ClockPosition = defaults.ClockPosition;
             o.ShowStatus = defaults.ShowStatus;

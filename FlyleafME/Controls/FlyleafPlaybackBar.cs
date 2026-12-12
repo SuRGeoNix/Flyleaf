@@ -99,6 +99,9 @@ public class FlyleafPlaybackBar : Control, INotifyPropertyChanged
         set => SetValue(OptionsProperty, value);
     }
 
+    /// <summary>Provides the effective minimum height of the owner window in device pixels for automatic seek previews.</summary>
+    public Func<int>? SeekPreviewMinimumWindowHeightProvider { get; set; }
+
     public static readonly DependencyProperty IsDynamicModeProperty = DependencyProperty.Register(
         nameof(IsDynamicMode), typeof(bool), typeof(FlyleafPlaybackBar), new PropertyMetadata(false, (d, e) =>
         {

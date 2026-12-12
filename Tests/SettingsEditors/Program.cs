@@ -131,7 +131,7 @@ internal static class Program
         Check(textRoundTrip.Subtitles.FontFamily == "Arial" && textRoundTrip.Subtitles.Color == "#FFFFE8C0" && textRoundTrip.Subtitles.OutlineThickness == 0 && textRoundTrip.Subtitles.BottomOffset == 72 && textRoundTrip.OSD.DurationSeconds == 2 && textRoundTrip.OSD.Position == FlyleafOSDPosition.BottomLeft, "Text/OSD preferences did not survive serialization");
         var textClone = ui.Clone(); textClone.Subtitles.FontSize = 80; textClone.OSD.Enabled = false;
         Check(ui.Subtitles.FontSize == 48 && ui.OSD.Enabled, "Text/OSD clone shares mutable settings");
-        Check(olderUI.Subtitles.FontSize == 48 && olderUI.Subtitles.OutlineThickness == 1 && olderUI.Subtitles.WithinVideo && olderUI.OSD.Enabled && olderUI.OSD.FontSize == 16 && olderUI.OSD.DurationSeconds == 3.5, "Older UI document lost text/OSD defaults");
+        Check(olderUI.Subtitles.FontSize == 48 && olderUI.Subtitles.OutlineThickness == 1 && olderUI.Subtitles.WithinVideo && olderUI.OSD.Enabled && olderUI.OSD.FontSize == 12 && olderUI.OSD.ScaleTextWithView && olderUI.OSD.DurationSeconds == 3.5, "Older UI document lost text/OSD defaults");
         foreach (Action invalid in new Action[] { () => ui.Subtitles.FontSize = double.NaN, () => ui.Subtitles.OutlineThickness = -1, () => ui.Subtitles.Color = "not a color", () => ui.OSD.DurationSeconds = double.PositiveInfinity, () => ui.OSD.Position = (FlyleafOSDPosition)99 })
         {
             bool rejected = false; try { invalid(); } catch (ArgumentException) { rejected = true; }
@@ -496,7 +496,7 @@ internal static class Program
             statusDemo.Update(new(Status.Playing, true, ActivityMode.Active, TimeSpan.FromSeconds(754).Ticks, TimeSpan.FromMinutes(105).Ticks, false, true, false));
             var statusScene = new Grid { Background = new SolidColorBrush(Color.FromRgb(40, 55, 72)) }; statusScene.Children.Add(statusDemo);
             RenderReview(statusScene, 640, 360, Path.Combine(directory, $"PlaybackTime-{theme}.png"));
-            statusDemo.Error("Unable to open media. The server returned an error. Open Error details to inspect and copy the full message.");
+            statusDemo.Error("Unable to open media. The server returned an error.");
             RenderReview(statusScene, 640, 360, Path.Combine(directory, $"PlaybackError-{theme}.png")); statusDemo.Reset();
             foreach (int width in new[] { 300, 360, 640 })
             {
@@ -1992,8 +1992,14 @@ internal static class Program
         options.ShowErrors = true; overlay.NewInput(); Check(!overlay.StatusVisible, "New input retained a blocking error");
         overlay.Update(playing with { Status = Status.Failed, CanPlay = false });
         overlay.Measure(new Size(640, 360)); overlay.Arrange(new Rect(0, 0, 640, 360)); overlay.UpdateLayout();
-        Find<Button>(overlay).Single(b => Equals(b.Content, "Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Check(!overlay.StatusVisible, "Dismiss left the generic Failed status visible");
+        var close = Find<Button>(overlay).Single(b => Equals(b.ToolTip, "Close error"));
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!overlay.StatusVisible, "Closing the error left the generic Failed status visible");
+        overlay.Update(playing);
+        overlay.Error("Seek failed", blocking: false);
+        Check(overlay.StatusVisible && overlay.StatusText == "Seek failed", "Transient error did not appear");
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!overlay.StatusVisible, "Closing a transient error left it visible");
         Check(FlyleafPlaybackStatusOverlay.FormatTime(0, 0, true) == "LIVE" && FlyleafPlaybackStatusOverlay.FormatTime(TimeSpan.FromSeconds(30).Ticks, TimeSpan.FromMinutes(2).Ticks, true) == "LIVE · 00:00:30 / 00:02:00", "Live/DVR time is misleading");
         Check(FlyleafPlaybackStatusOverlay.FormatTime(TimeSpan.FromHours(25).Ticks, TimeSpan.FromHours(26).Ticks, false).Contains("1.01:00:00"), "Long duration wraps after 24 hours");
         options.ShowStatus = false; options.ShowErrors = false; options.TimeDisplay = FlyleafVisibilityPolicy.Always;

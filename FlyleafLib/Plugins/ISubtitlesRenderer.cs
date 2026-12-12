@@ -58,6 +58,9 @@ public sealed record SubtitlesRenderStyle(string FontFamily, double FontSize, bo
     /// <summary>Physical pixels per DIP on the playback surface.</summary>
     public double PixelsPerDip { get; init; } = 1;
 
-    /// <summary>Size multiplier for the full playback surface width in DIPs.</summary>
-    public static double GetViewScale(double width) => Math.Clamp(0.2 + 0.8 * width / 1920, 0.25, 4);
+    /// <summary>Maximum line width for SubRip as a percentage of the selected subtitle area.</summary>
+    public double MaxWidthPercentage { get; init; } = 100;
+
+    /// <summary>Scales with the full playback surface width in DIPs, within 40–200% of the size at 1920 DIPs.</summary>
+    public static double GetViewScale(double width) => Math.Clamp(width / 1920, 0.4, 2);
 }

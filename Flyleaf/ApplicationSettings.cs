@@ -72,12 +72,30 @@ public sealed class ApplicationSettings : FlyleafSettingsEditor
             (FlyleafSeekPreviewInputTypes.All, "All"), (FlyleafSeekPreviewInputTypes.File, "File"),
             (FlyleafSeekPreviewInputTypes.UNC, "UNC"), (FlyleafSeekPreviewInputTypes.Web, "Web"),
             (FlyleafSeekPreviewInputTypes.Live, "Live"));
-        Choice(playbackBar, "Preview size", () => ui.PlaybackBar.SeekPreviewSize, v => ui.PlaybackBar.SeekPreviewSize = v,
-            [(FlyleafSeekPreviewSize.Small, "Small"), (FlyleafSeekPreviewSize.Medium, "Medium"),
-                (FlyleafSeekPreviewSize.Large, "Large"), (FlyleafSeekPreviewSize.Custom, "Custom percentage")]);
-        Integer(playbackBar, "Custom preview size", "% of video view", () => ui.PlaybackBar.SeekPreviewPercentage,
+        Choice(playbackBar, "Preview thumbnail size", () => ui.PlaybackBar.SeekPreviewSize, v => ui.PlaybackBar.SeekPreviewSize = v,
+            [(FlyleafSeekPreviewSize.Small, "Small · 208 × 117 DIP"), (FlyleafSeekPreviewSize.Medium, "Medium · 240 × 135 DIP"),
+                (FlyleafSeekPreviewSize.Large, "Large · 320 × 180 DIP"), (FlyleafSeekPreviewSize.Auto, "Auto (window height)"),
+                (FlyleafSeekPreviewSize.Custom, "Scale with playback view")]);
+        Integer(playbackBar, "Preview scale", "% of view width and height", () => ui.PlaybackBar.SeekPreviewPercentage,
             v => ui.PlaybackBar.SeekPreviewPercentage = v, 1, 100,
             canEdit: () => ui.PlaybackBar.SeekPreviewSize == FlyleafSeekPreviewSize.Custom);
+        var previewSizeHelp = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0)
+        };
+        previewSizeHelp.SetResourceReference(TextBlock.ForegroundProperty, "FlyleafME.SecondaryTextBrush");
+        playbackBar.Children.Add(previewSizeHelp);
+        RefreshWith(() =>
+        {
+            var size = ui.PlaybackBar.SeekPreviewSize;
+            previewSizeHelp.Text = size switch
+            {
+                FlyleafSeekPreviewSize.Auto => "Small, Medium and Large each cover one third of the range from the minimum window height to the current monitor height.",
+                FlyleafSeekPreviewSize.Custom => "Scaled previews stay between the Small and Large presets when space allows.",
+                _ => ""
+            };
+            previewSizeHelp.Visibility = previewSizeHelp.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
         Number(playbackBar, "Auto-hide delay", "seconds · 0 = never", () => ui.PlaybackBar.AutoHideDelayMilliseconds / 1000.0,
             value => ui.PlaybackBar.AutoHideDelayMilliseconds = (int)Math.Round(value * 1000), 0, 600,
             value => value > 0 && value < 0.001 ? "Use 0 or at least 0.001 seconds." : null);

@@ -115,14 +115,17 @@ public sealed class FlyleafSubtitleText : FrameworkElement
             area.Intersect(video);
         }
         if (area.IsEmpty || area.Width < 2 || area.Height < 2) return;
+        double width = area.Width * (o.MaxWidthPercentage / 100);
+        area = new Rect(area.Left + (area.Width - width) / 2, area.Top, width, area.Height);
         double scale = SubtitlesRenderStyle.GetViewScale(ActualWidth);
         double stroke = o.OutlineThickness * scale, padding = Math.Max(8, stroke + 2);
+        double textWidth = Math.Max(1, area.Width - 2 * padding);
         bool formatCaptions = IsWebVtt && o.FormatWebVttCaptions;
         string displayText = formatCaptions ? speakerPrefix.Replace(Text, "$1–") : Text;
         var text = new FormattedText(displayText, CultureInfo.CurrentUICulture, FlowDirection,
             new Typeface(new FontFamily(o.FontFamily), o.Italic ? FontStyles.Italic : FontStyles.Normal, o.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal),
             o.FontSize * scale, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip)
-        { TextAlignment = TextAlignment.Center, MaxTextWidth = Math.Max(1, area.Width - 2 * padding), MaxTextHeight = Math.Max(1, area.Height - 2 * padding), Trimming = TextTrimming.CharacterEllipsis };
+        { TextAlignment = TextAlignment.Center, MaxTextWidth = textWidth, MaxTextHeight = Math.Max(1, area.Height - 2 * padding), Trimming = TextTrimming.CharacterEllipsis };
         if (formatCaptions && !o.Italic)
             ItalicizeCaptionAnnotations(text, displayText);
 
@@ -132,7 +135,8 @@ public sealed class FlyleafSubtitleText : FrameworkElement
         pen?.Freeze();
         inkBounds = pen == null ? geometry.Bounds : geometry.GetRenderBounds(pen);
         clip = area;
-        origin = new Point(area.Left + padding, Math.Max(area.Top + padding, area.Bottom - Math.Max(padding, o.BottomOffset * scale) - text.Height));
+        origin = new Point(area.Left + (area.Width - textWidth) / 2,
+            Math.Max(area.Top + padding, area.Bottom - Math.Max(padding, o.BottomOffset * scale) - text.Height));
     }
 
     static void ItalicizeCaptionAnnotations(FormattedText text, ReadOnlySpan<char> displayText)

@@ -54,7 +54,9 @@ public enum FlyleafSeekPreviewSize
     Small,
     Medium,
     Large,
-    Custom
+    Custom,
+    /// <summary>Selects a preset from three equal bands between the minimum window height and the monitor height.</summary>
+    Auto
 }
 
 [Flags]
@@ -72,6 +74,7 @@ public class FlyleafPlaybackBarOptions : NotifyPropertyChanged
 {
     internal const int DefaultSeekPreviewPercentage = 25;
     internal const FlyleafSeekPreviewInputTypes DefaultSeekPreviewInputTypes = FlyleafSeekPreviewInputTypes.All;
+    internal const FlyleafSeekPreviewSize DefaultSeekPreviewSize = FlyleafSeekPreviewSize.Auto;
 
     FlyleafVisibilityPolicy visibility;
     FlyleafPlaybackBarDesign design = FlyleafPlaybackBarDesign.Modern;
@@ -82,7 +85,7 @@ public class FlyleafPlaybackBarOptions : NotifyPropertyChanged
     bool seekWhileDragging = true;
     FlyleafSeekPreviewMode seekPreview = FlyleafSeekPreviewMode.Keyframe;
     FlyleafSeekPreviewInputTypes seekPreviewInputTypes = DefaultSeekPreviewInputTypes;
-    FlyleafSeekPreviewSize seekPreviewSize = FlyleafSeekPreviewSize.Small;
+    FlyleafSeekPreviewSize seekPreviewSize = DefaultSeekPreviewSize;
     int seekPreviewPercentage = DefaultSeekPreviewPercentage;
     int autoHideDelayMilliseconds = 2800;
 

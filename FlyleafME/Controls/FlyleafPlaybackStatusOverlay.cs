@@ -18,7 +18,7 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
     readonly TextBlock caption = Label(), clock = Label(), recording = Label(), busyLabel = Label(), queueLabel = Label();
     readonly Grid corners = new() { IsHitTestVisible = false };
     readonly StackPanel[] cornerPanels = new StackPanel[4];
-    readonly StackPanel corner = new(), messages = new(), errorActions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+    readonly StackPanel corner = new(), messages = new();
     readonly Grid timedStatusHost = new();
     readonly DispatcherTimer busyDelay, seekReveal, errorTimeout;
     static readonly FlyleafOSDOptions defaults = new();
@@ -27,7 +27,6 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
     string busy = "", blockingError = "", transientError = "";
     bool busyVisible, buffering, seeking, obscured, dismissedFailure, queueOpening;
     long seekTime;
-    public event EventHandler? ErrorDetailsRequested;
     internal string StatusText => caption.Text.Length > 0 ? caption.Text : busyLabel.Text;
     internal string TimeText => clock.Text;
     internal bool TimeVisible => clockSurface.Visibility == Visibility.Visible;
@@ -36,10 +35,20 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
     {
         Focusable = false;
         card.HorizontalAlignment = HorizontalAlignment.Center; card.VerticalAlignment = VerticalAlignment.Center; card.MaxWidth = 460; card.Margin = new Thickness(24);
-        var body = new StackPanel(); caption.TextAlignment = TextAlignment.Center; caption.SetResourceReference(TextBlock.ForegroundProperty, "FlyleafME.ErrorBrush"); body.Children.Add(caption);
-        var details = FlyleafPanelUI.Button("Error details"); details.Click += (_, _) => ErrorDetailsRequested?.Invoke(this, EventArgs.Empty);
-        var dismiss = FlyleafPanelUI.Button("Dismiss"); dismiss.Margin = new Thickness(8, 0, 0, 0); dismiss.Click += (_, _) => { blockingError = ""; dismissedFailure = true; Refresh(); };
-        errorActions.Margin = new Thickness(0, 12, 0, 0); errorActions.Children.Add(details); errorActions.Children.Add(dismiss); body.Children.Add(errorActions); card.Child = body;
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        caption.TextAlignment = TextAlignment.Center;
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        caption.SetResourceReference(TextBlock.ForegroundProperty, "FlyleafME.ErrorBrush");
+        body.Children.Add(caption);
+        var close = FlyleafPanelUI.IconButton("\uE8BB", "Close error");
+        close.Margin = new Thickness(8, 0, 0, 0);
+        close.VerticalAlignment = VerticalAlignment.Top;
+        close.Click += (_, _) => DismissError();
+        SetColumn(close, 1);
+        body.Children.Add(close);
+        card.Child = body;
         // The corner layout respects bars; the error card stays centered on the entire surface.
         corners.ColumnDefinitions.Add(new ColumnDefinition()); corners.ColumnDefinitions.Add(new ColumnDefinition());
         for (int i = 0; i < cornerPanels.Length; i++)
@@ -63,12 +72,22 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
         seekReveal.Tick += (_, _) => { seekReveal.Stop(); Refresh(); };
         errorTimeout = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(7) };
         errorTimeout.Tick += (_, _) => { ClearTransientError(); Refresh(); };
+        SizeChanged += (_, e) => { if (e.WidthChanged) ApplyFontSize(); };
         Unloaded += (_, _) => Reset(); Refresh();
+        ApplyFontSize();
     }
     internal void AttachMessages(FlyleafOSDOverlay actions, FlyleafOSDOverlay status)
     {
         status.Margin = new Thickness(0, 0, 0, 6);
         timedStatusHost.Children.Add(status); messages.Children.Add(actions);
+        actions.SetViewWidth(ActualWidth);
+        status.SetViewWidth(ActualWidth);
+        SizeChanged += (_, e) =>
+        {
+            if (!e.WidthChanged) return;
+            actions.SetViewWidth(e.NewSize.Width);
+            status.SetViewWidth(e.NewSize.Width);
+        };
         Refresh();
     }
     internal void SetInsets(Thickness insets)
@@ -104,9 +123,18 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
         var overlay = (FlyleafPlaybackStatusOverlay)d;
         if (e.OldValue is FlyleafOSDOptions old) PropertyChangedEventManager.RemoveHandler(old, overlay.Changed, "");
         if (e.NewValue is FlyleafOSDOptions current) PropertyChangedEventManager.AddHandler(current, overlay.Changed, "");
+        overlay.ApplyFontSize();
         overlay.Refresh();
     }
-    void Changed(object? sender, PropertyChangedEventArgs e) { if (Dispatcher.CheckAccess()) Refresh(); else Dispatcher.BeginInvoke(new Action(Refresh)); }
+    void Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        void ApplyOptions() { ApplyFontSize(); Refresh(); }
+        if (Dispatcher.CheckAccess()) ApplyOptions(); else Dispatcher.BeginInvoke(new Action(ApplyOptions));
+    }
+    void ApplyFontSize()
+        => caption.FontSize = clock.FontSize = recording.FontSize = busyLabel.FontSize = queueLabel.FontSize =
+            (Options ?? defaults).GetFontSize(ActualWidth);
+
     internal void Update(FlyleafPlaybackDisplay value) { display = value; Refresh(); }
     internal void UpdateQueue(string text, bool opening)
     {
@@ -124,12 +152,23 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
     internal void SetObscured(bool value) { obscured = value; Refresh(); }
     bool HasBlockingError => !dismissedFailure && (blockingError.Length > 0 || display.Status == Status.Failed);
     void ClearTransientError() { errorTimeout.Stop(); transientError = ""; }
+    void DismissError()
+    {
+        if (HasBlockingError)
+            dismissedFailure = true;
+        else
+            ClearTransientError();
+        Refresh();
+    }
+
     internal void Error(string message, bool blocking = true)
     {
         if (blocking)
         {
             ClearTransientError();
-            blockingError = message; dismissedFailure = false;
+            if (blockingError != message)
+                dismissedFailure = false;
+            blockingError = message;
         }
         else
         {
@@ -157,10 +196,7 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
         bool transient = transientError.Length > 0;
         string error = failed ? blockingError.Length > 0 ? blockingError : "Unable to open media." : transientError;
         caption.Text = failed || transient ? error.Length > 220 ? error[..220] + "…" : error : "";
-        caption.FontSize = clock.FontSize = recording.FontSize = busyLabel.FontSize = queueLabel.FontSize = o.FontSize;
         card.Visibility = transient || !obscured && failed ? Visibility.Visible : Visibility.Collapsed;
-        card.IsHitTestVisible = failed;
-        errorActions.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         busyLabel.Text = busy;
         bool showBusy = !obscured && o.ShowStatus && busyVisible && busy.Length > 0;
         busySurface.Visibility = showBusy ? Visibility.Visible : Visibility.Collapsed;

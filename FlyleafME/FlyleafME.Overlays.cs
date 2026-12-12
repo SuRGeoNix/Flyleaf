@@ -26,7 +26,6 @@ public partial class FlyleafME
         SetZIndex(subtitleText, -1); overlayRoot.Children.Add(subtitleText);
         playbackDisplay.AttachMessages(osd, statusOsd);
         SetZIndex(playbackDisplay, 1); overlayRoot.Children.Add(playbackDisplay);
-        playbackDisplay.ErrorDetailsRequested += (_, _) => { if (panelDefinitions.ContainsKey("information")) ShowPanel("information"); };
         overlayRoot.SizeChanged += (_, _) => UpdateOSDMargin();
         InitializeOSDBarObservation();
         UpdateOSDMargin();
@@ -81,7 +80,8 @@ public partial class FlyleafME
             options.Bold, options.Italic, ParseColor(options.Color), ParseColor(options.OutlineColor),
             options.OutlineThickness, options.BottomOffset, options.WithinVideo)
         {
-            PixelsPerDip = System.Windows.Media.VisualTreeHelper.GetDpi(subtitleText).PixelsPerDip
+            PixelsPerDip = System.Windows.Media.VisualTreeHelper.GetDpi(subtitleText).PixelsPerDip,
+            MaxWidthPercentage = options.MaxWidthPercentage
         };
 
         static System.Drawing.Color ParseColor(string value)

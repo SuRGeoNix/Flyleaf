@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -17,6 +18,7 @@ public class FlyleafSeekBar : FrameworkElement
     const double PreviewGap = 6, ViewEdgeInset = 6, ImageLabelGap = 4;
     const int MaxPreviewBitmapEdge = 640;
     static readonly Thickness PreviewPadding = new(6, 6, 6, 5);
+    static readonly Size SmallPreviewSize = new(208, 117), LargePreviewSize = new(320, 180);
 
     static DependencyProperty RegisterBrush(string name, Brush fallback) =>
         DependencyProperty.Register(name, typeof(Brush), typeof(FlyleafSeekBar),
@@ -83,7 +85,7 @@ public class FlyleafSeekBar : FrameworkElement
 
     public static readonly DependencyProperty SeekPreviewSizeProperty =
         DependencyProperty.Register(nameof(SeekPreviewSize), typeof(FlyleafSeekPreviewSize), typeof(FlyleafSeekBar),
-            new FrameworkPropertyMetadata(FlyleafSeekPreviewSize.Small, OnPreviewSizeChanged));
+            new FrameworkPropertyMetadata(FlyleafPlaybackBarOptions.DefaultSeekPreviewSize, OnPreviewSizeChanged));
 
     public FlyleafSeekPreviewSize SeekPreviewSize
     {
@@ -110,6 +112,7 @@ public class FlyleafSeekBar : FrameworkElement
     ToolTip? preview;
     TextBlock? previewLabel;
     Image? previewImage;
+    Window? previewWindow;
     FrameworkElement? previewViewport;
     Size previewBounds;
     FlyleafSeekPreview? thumbnail;
@@ -125,15 +128,29 @@ public class FlyleafSeekBar : FrameworkElement
         {
             AttachPlayer(Player);
             // FlyleafHost's overlay window contains the video view, including in fullscreen.
-            var window = Window.GetWindow(this);
-            previewViewport = window?.Content as FrameworkElement ?? window;
+            var overlayWindow = Window.GetWindow(this);
+            previewViewport = overlayWindow?.Content as FrameworkElement ?? overlayWindow;
+            previewWindow = TemplatedParent is FlyleafPlaybackBar { MediaElement: { } mediaElement }
+                ? Window.GetWindow(mediaElement) ?? overlayWindow : overlayWindow;
+            if (previewWindow != null)
+            {
+                previewWindow.LocationChanged += PreviewWindow_LocationChanged;
+                if (previewWindow != previewViewport)
+                    previewWindow.SizeChanged += PreviewWindow_SizeChanged;
+            }
             if (previewViewport != null)
                 previewViewport.SizeChanged += PreviewViewport_SizeChanged;
         };
         Unloaded += (_, _) =>
         {
+            if (previewWindow != null)
+            {
+                previewWindow.LocationChanged -= PreviewWindow_LocationChanged;
+                previewWindow.SizeChanged -= PreviewWindow_SizeChanged;
+            }
             if (previewViewport != null)
                 previewViewport.SizeChanged -= PreviewViewport_SizeChanged;
+            previewWindow = null;
             previewViewport = null;
             DetachPlayer(Player);
             HidePreview();
@@ -173,6 +190,17 @@ public class FlyleafSeekBar : FrameworkElement
         => ((FlyleafSeekBar)d).RefreshOpenPreview();
 
     void PreviewViewport_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshOpenPreview();
+    void PreviewWindow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SeekPreviewSize == FlyleafSeekPreviewSize.Auto && e.HeightChanged)
+            RefreshOpenPreview();
+    }
+
+    void PreviewWindow_LocationChanged(object? sender, EventArgs e)
+    {
+        if (SeekPreviewSize == FlyleafSeekPreviewSize.Auto)
+            RefreshOpenPreview();
+    }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
@@ -493,12 +521,14 @@ public class FlyleafSeekBar : FrameworkElement
     {
         var view = PreviewViewSize;
         double percentage = SeekPreviewPercentage / 100.0;
-        Size preferred = SeekPreviewSize switch
+        var size = SeekPreviewSize == FlyleafSeekPreviewSize.Auto ? GetAutomaticPreviewSize(view.Height) : SeekPreviewSize;
+        Size preferred = size switch
         {
             FlyleafSeekPreviewSize.Medium => new(240, 135),
-            FlyleafSeekPreviewSize.Large => new(320, 180),
-            FlyleafSeekPreviewSize.Custom => new(view.Width * percentage, view.Height * percentage),
-            _ => new(208, 117)
+            FlyleafSeekPreviewSize.Large => LargePreviewSize,
+            FlyleafSeekPreviewSize.Custom => new(Math.Clamp(view.Width * percentage, SmallPreviewSize.Width, LargePreviewSize.Width),
+                Math.Clamp(view.Height * percentage, SmallPreviewSize.Height, LargePreviewSize.Height)),
+            _ => SmallPreviewSize
         };
         double above = previewViewport != null ? TranslatePoint(default, previewViewport).Y : view.Height;
         double below = view.Height - above - RenderSize.Height;
@@ -507,6 +537,30 @@ public class FlyleafSeekBar : FrameworkElement
             PreviewPadding.Top - PreviewPadding.Bottom - 2 - ImageLabelGap - captionHeight;
         return new(Math.Max(1, Math.Min(preferred.Width, AvailablePreviewWidth())),
             Math.Max(1, Math.Min(preferred.Height, availableHeight)));
+    }
+
+    FlyleafSeekPreviewSize GetAutomaticPreviewSize(double viewHeight)
+    {
+        var windowVisual = (Visual?)previewWindow ?? this;
+        if (PresentationSource.FromVisual(windowVisual) is not HwndSource source || source.Handle == IntPtr.Zero)
+            return FlyleafSeekPreviewSize.Small;
+
+        double dpi = VisualTreeHelper.GetDpi(windowVisual).DpiScaleY;
+        int monitorHeight = System.Windows.Forms.Screen.FromHandle(source.Handle).Bounds.Height;
+        int windowHeight = (int)Math.Round((previewWindow?.ActualHeight ?? viewHeight) * dpi);
+        int minimumHeight = (TemplatedParent as FlyleafPlaybackBar)?.SeekPreviewMinimumWindowHeightProvider?.Invoke()
+            ?? (int)Math.Ceiling((previewWindow?.MinHeight ?? 0) * dpi);
+        return SelectPreviewPreset(windowHeight, minimumHeight, monitorHeight);
+    }
+
+    internal static FlyleafSeekPreviewSize SelectPreviewPreset(int windowHeight, int minimumHeight, int monitorHeight)
+    {
+        if (monitorHeight <= minimumHeight)
+            return FlyleafSeekPreviewSize.Small;
+
+        double fraction = (windowHeight - minimumHeight) / (double)(monitorHeight - minimumHeight);
+        return fraction < 1.0 / 3 ? FlyleafSeekPreviewSize.Small
+            : fraction < 2.0 / 3 ? FlyleafSeekPreviewSize.Medium : FlyleafSeekPreviewSize.Large;
     }
 
     (uint Width, uint Height) GetPreviewPixelBounds()
