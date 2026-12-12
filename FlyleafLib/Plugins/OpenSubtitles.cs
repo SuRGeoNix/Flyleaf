@@ -64,7 +64,7 @@ public partial class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSub
                     var name = ReadSubtitleName(title, mediaStem);
                     if (!string.Equals(name.Stem, mediaStem, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!inSubs)
+                        if (!inSubs || GetUrlExtention(title) == "lrc")
                             continue;
 
                         siblings ??= Directory.EnumerateFiles(mediaFolder)

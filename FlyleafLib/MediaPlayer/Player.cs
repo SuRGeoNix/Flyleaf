@@ -482,10 +482,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         Playlist        = decoder.Playlist;
 
         if (Usage == Usage.Audio)
-        {
             Video.Enabled = false;
-            Subtitles.Enabled = false;
-        }
         else
         {
             // We keep the same instance

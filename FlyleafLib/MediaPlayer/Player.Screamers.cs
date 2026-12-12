@@ -106,6 +106,8 @@ unsafe partial class Player
     private void ScreamerAudioOnly()
     {   // TODO: Needs Recoding (old code)
         long bufferedDuration = 0;
+        long audioEnd = 0;
+        double audioSpeed = 1;
 
         while (IsPlaying)
         {
@@ -136,6 +138,8 @@ unsafe partial class Player
             {
                 OnBufferingStarted();
                 AudioBuffer();
+                audioEnd = aFrame?.Timestamp ?? 0;
+                audioSpeed = aFrame?.speed ?? 1;
                 requiresBuffering = false;
 
                 if (!seeks.IsEmpty)
@@ -146,6 +150,10 @@ unsafe partial class Player
 
                 OnBufferingCompleted();
             }
+
+            if (bufferedDuration != 0 || !AudioDecoder.Frames.IsEmpty)
+                bufferedDuration = Audio.GetBufferedDuration();
+            Subtitles.UpdateLyrics(audioEnd - (long)(bufferedDuration * audioSpeed));
 
             if (AudioDecoder.Frames.IsEmpty)
             {
@@ -158,15 +166,10 @@ unsafe partial class Player
                     requiresBuffering = true;
                 }
                 else
-                {
                     Thread.Sleep(50); // waiting for audio buffer to be played before end
-                    bufferedDuration = Audio.GetBufferedDuration();
-                }
 
                 continue;
             }
-
-            bufferedDuration = Audio.GetBufferedDuration();
 
             if (bufferedDuration < 300 * 10000)
             {
@@ -177,7 +180,10 @@ unsafe partial class Player
                         break;
 
                     Audio.AddSamples(aFrame);
-                    bufferedDuration += (long) ((aFrame.dataLen / AudioDecoder.SampleBytes) * AudioDecoder.SampleRateTimebase);
+                    long frameDuration = (long)((aFrame.dataLen / AudioDecoder.SampleBytes) * AudioDecoder.SampleRateTimebase);
+                    bufferedDuration += frameDuration;
+                    audioSpeed = aFrame.speed;
+                    audioEnd = aFrame.Timestamp + (long)(frameDuration * audioSpeed);
                     UpdateCurTime(aFrame.Timestamp, false);
                 } while (bufferedDuration < 100 * 10000);
 

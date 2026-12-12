@@ -28,7 +28,7 @@ public sealed class FlyleafSubtitlesSettings : FlyleafSettingsEditor
             if (c.SearchLocal != defaults.SearchLocal) c.SearchLocal = defaults.SearchLocal;
             if (c.SearchOnline != defaults.SearchOnline) c.SearchOnline = defaults.SearchOnline;
         });
-        Toggle(search, "Search local subtitles", "Used by subsequent local searches through installed plugins. Enabling it does not run a search for the current video.", () => c.SearchLocal, v => c.SearchLocal = v);
+        Toggle(search, "Search local subtitles", "Find local subtitles for videos and matching LRC lyrics for audio files on subsequent opens.", () => c.SearchLocal, v => c.SearchLocal = v);
         InputTypes(search, "Local search input types", () => c.SearchLocalOnInputType, v => c.SearchLocalOnInputType = v);
         Toggle(search, "Search online subtitles", "Enabling can immediately search for the current video through installed plugins. Provider availability and credentials belong to Plugins.", () => c.SearchOnline, v => c.SearchOnline = v);
         InputTypes(search, "Online search input types", () => c.SearchOnlineOnInputType, v => c.SearchOnlineOnInputType = v);

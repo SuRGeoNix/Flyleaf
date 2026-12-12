@@ -83,6 +83,9 @@ public unsafe partial class Player
         if (cancelled)
             milliseconds = -1;
 
+        if (milliseconds >= 0 && !taskPlayRuns && !Video.IsOpened)
+            Subtitles.UpdateLyrics((long)milliseconds * TimeSpan.TicksPerMillisecond);
+
         SeekResultCompleted?.Invoke(this, new(milliseconds, cancelled));
         SeekCompleted?.Invoke(this, milliseconds);
     }

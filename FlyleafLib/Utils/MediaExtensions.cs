@@ -31,7 +31,7 @@ public static class MediaExtensions
 
     internal static readonly List<string> SubtitlesTextList =
     [
-        "ass", "ssa", "srt", "text", "vtt"
+        "ass", "lrc", "ssa", "srt", "text", "vtt"
     ];
 
     internal static readonly List<string> SubtitlesBitmapList =

@@ -24,6 +24,9 @@ public sealed class FlyleafSubtitleText : FrameworkElement
     static readonly Regex speakerPrefix = new(@"^([ \t]*)>>(?=[ \t]+\S)", RegexOptions.Multiline);
     static readonly Regex captionAnnotation = new(@"(?<![\[［])(?:\[[^\[\]［］\r\n]+\]|［[^\[\]［］\r\n]+］)(?![\]］])");
     Geometry? geometry;
+    FormattedText? layout;
+    Geometry? lyricHighlight;
+    (int Start, int Length)? activeLyricSpan;
     Brush fill = Brushes.White;
     Pen? pen;
     Point origin;
@@ -32,6 +35,18 @@ public sealed class FlyleafSubtitleText : FrameworkElement
     bool isWebVtt;
 
     internal event Action? DisplayScaleChanged;
+
+    internal (int Start, int Length)? ActiveLyricSpan
+    {
+        get => activeLyricSpan;
+        set
+        {
+            if (activeLyricSpan == value) return;
+            activeLyricSpan = value;
+            lyricHighlight = null;
+            InvalidateVisual();
+        }
+    }
 
     internal bool IsWebVtt
     {
@@ -68,7 +83,13 @@ public sealed class FlyleafSubtitleText : FrameworkElement
     {
         if (Dispatcher.CheckAccess()) Reset(); else Dispatcher.BeginInvoke(new Action(Reset));
     }
-    void Reset() { geometry = null; InvalidateVisual(); }
+    void Reset()
+    {
+        geometry = null;
+        layout = null;
+        lyricHighlight = null;
+        InvalidateVisual();
+    }
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo) { base.OnRenderSizeChanged(sizeInfo); Reset(); }
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
@@ -86,6 +107,17 @@ public sealed class FlyleafSubtitleText : FrameworkElement
         dc.PushTransform(new TranslateTransform(origin.X, origin.Y - PlaybackBarLift()));
         // Draw outline behind fill; the fill covers the inward half of the stroke.
         dc.DrawGeometry(fill, pen, geometry); dc.DrawGeometry(fill, null, geometry);
+        if (activeLyricSpan is { } span && span.Start >= 0 && span.Length > 0 && span.Start <= Text.Length - span.Length)
+        {
+            // Use the existing layout so wrapping, shaping and positioning stay stable as the active word changes.
+            lyricHighlight ??= layout?.BuildHighlightGeometry(new Point(), span.Start, span.Length);
+            if (lyricHighlight != null)
+            {
+                dc.PushClip(lyricHighlight);
+                dc.DrawGeometry(Brushes.Gold, null, geometry);
+                dc.Pop();
+            }
+        }
         dc.Pop(); dc.Pop();
     }
 
@@ -129,6 +161,7 @@ public sealed class FlyleafSubtitleText : FrameworkElement
         if (formatCaptions && !o.Italic)
             ItalicizeCaptionAnnotations(text, displayText);
 
+        layout = text;
         geometry = text.BuildGeometry(new Point()); geometry.Freeze();
         fill = FlyleafTextValues.Brush(o.Color);
         pen = stroke > 0 ? new Pen(FlyleafTextValues.Brush(o.OutlineColor), stroke * 2) { LineJoin = PenLineJoin.Round } : null;

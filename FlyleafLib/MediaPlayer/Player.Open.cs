@@ -117,7 +117,7 @@ unsafe partial class Player
         Subtitles.Refresh();
         UIAll();
 
-        if (IsPlaying && Subtitles.isOpened && Subtitles.Enabled) // TBR (First run mainly with -from DecoderContext->OpenSuggestedSubtitles-> Task.Run causes late open, possible resync?)
+        if (IsPlaying && Subtitles.isOpened && Subtitles.Enabled && !SubtitlesDecoder.HasLyrics) // TBR (First run mainly with -from DecoderContext->OpenSuggestedSubtitles-> Task.Run causes late open, possible resync?)
         {
             lock (lockSubtitles)
                 if (SubtitlesDecoder.OnVideoDemuxer)
@@ -169,6 +169,11 @@ unsafe partial class Player
     {
         if (e.Success)
             lock (lockSubtitles) ReSync(decoder.SubtitlesStream, decoder.GetCurTimeMs());
+        else if (Subtitles.isOpened && decoder.SubtitlesStream == null)
+        {
+            Subtitles.Reset();
+            UIAll();
+        }
     }
     #endregion
 
@@ -247,9 +252,9 @@ unsafe partial class Player
         {
             if (CanInfo) Log.Info($"Opening subtitles {url}");
 
-            if (!Video.IsOpened)
+            if (!Video.IsOpened && (!Audio.IsOpened || GetUrlExtention(url) != "lrc"))
             {
-                args.Error = "Cannot open subtitles without video";
+                args.Error = "Subtitles require video or an open audio track with LRC lyrics";
                 return args;
             }
 
@@ -566,9 +571,9 @@ unsafe partial class Player
             }
             else // ExternalSubtitlesStream
             {
-                if (!Video.IsOpened)
+                if (!Video.IsOpened && (!Audio.IsOpened || GetUrlExtention(extStream.Url ?? "") != "lrc"))
                 {
-                    args.Error = "Subtitles require opened video stream";
+                    args.Error = "Subtitles require video or an open audio track with LRC lyrics";
                     return args;
                 }
 
@@ -837,6 +842,13 @@ unsafe partial class Player
             }
             else if (stream.Demuxer.Type == MediaType.Subs)
             {
+                if (SubtitlesDecoder.HasLyrics)
+                {
+                    if (!IsPlaying)
+                        Subtitles.UpdateLyrics(CurTime);
+                    return;
+                }
+
                 isSubsSwitch = true;
                 decoder.SeekSubtitles();
                 Renderer.SubsDispose();

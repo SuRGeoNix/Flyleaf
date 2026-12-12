@@ -42,8 +42,19 @@ public class Subtitles : NotifyPropertyChanged
     /// <summary>
     /// Subtitles Text (updates dynamically while playing based on the duration that it should be displayed)
     /// </summary>
-    public string   SubsText        { get => subsText;     private set => Set(ref _SubsText,  value); }
-    string _SubsText = "", subsText = "";
+    public string SubsText => Volatile.Read(ref cueText).Text;
+
+    /// <summary>The active word or syllable as a UTF-16 range and the subtitle text it belongs to.</summary>
+    public (string Text, int Start, int Length)? ActiveLyricSpan => Volatile.Read(ref cueText).Highlight;
+
+    sealed record CueText(string Text, (int Start, int Length)? ActiveSpan)
+    {
+        public (string Text, int Start, int Length)? Highlight => ActiveSpan is { } span ? (Text, span.Start, span.Length) : null;
+    }
+
+    CueText cueText = new("", null);
+    string notifiedText = "";
+    (string Text, int Start, int Length)? notifiedLyricSpan;
 
     readonly List<SubtitlesFrame> activeTextCues = [];
     internal bool HasTextCues { get { lock (activeTextCues) return activeTextCues.Count != 0; } }
@@ -59,6 +70,12 @@ public class Subtitles : NotifyPropertyChanged
 
     internal void UpdateTextCues(long timestamp, List<SubtitlesFrame> newCues = null)
     {
+        if (player.SubtitlesDecoder.HasLyrics)
+        {
+            UpdateLyrics(timestamp);
+            return;
+        }
+
         lock (activeTextCues)
         {
             bool expired = false;
@@ -82,11 +99,35 @@ public class Subtitles : NotifyPropertyChanged
         }
     }
 
-    void SetCueText(string text)
+    internal bool UpdateLyrics(long timestamp)
     {
-        if (subsText == text) return;
-        subsText = text;
-        UI(() => SubsText = subsText);
+        if (!player.SubtitlesDecoder.HasLyrics)
+            return false;
+
+        lock (activeTextCues)
+        {
+            if (!isOpened || !Enabled || !player.SubtitlesDecoder.TryGetLyricText(timestamp, out var text, out var span))
+                return false;
+
+            SetCueText(text, span);
+            return true;
+        }
+    }
+
+    void SetCueText(string text, (int Start, int Length)? activeSpan = null)
+    {
+        if (cueText.Text == text && cueText.ActiveSpan == activeSpan)
+            return;
+
+        Volatile.Write(ref cueText, new(text, activeSpan));
+        UI(NotifyCueText);
+    }
+
+    void NotifyCueText()
+    {
+        var cue = Volatile.Read(ref cueText);
+        Set(ref notifiedText, cue.Text, propertyName: nameof(SubsText));
+        Set(ref notifiedLyricSpan, cue.Highlight, propertyName: nameof(ActiveLyricSpan));
     }
 
     /// <summary>
@@ -141,7 +182,7 @@ public class Subtitles : NotifyPropertyChanged
             StreamIndex = streamIndex;
             IsOpened    = isOpened;
             Codec       = codec;
-            SubsText    = subsText;
+            NotifyCueText();
         };
     }
     internal void Reset()
@@ -164,7 +205,7 @@ public class Subtitles : NotifyPropertyChanged
         isOpened    =!decoder.SubtitlesDecoder.Disposed;
         ClearSubsText();
         player.sFramePrev = null;
-        player.Renderer.SubsDispose();
+        player.Renderer?.SubsDispose();
 
         player.UIAdd(uiAction);
     }

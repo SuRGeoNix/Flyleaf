@@ -121,13 +121,25 @@ public unsafe partial class Renderer
 
     internal void VPRequest(VPRequestType request, bool execute = true)
     {
+        request = FilterVPRequests(request);
+        if (request == VPRequestType.Empty)
+            return;
+
         Interlocked.Or(ref pendingVPRequests, (int)request);
         if (execute)
             RenderRequest();
     }
 
     VPRequestType TakeVPRequests()
-        => (VPRequestType)Interlocked.Exchange(ref pendingVPRequests, 0);
+        => FilterVPRequests((VPRequestType)Interlocked.Exchange(ref pendingVPRequests, 0));
+
+    VPRequestType FilterVPRequests(VPRequestType requests)
+    {
+        var stream = scfg;
+        return stream != null && ReferenceEquals(stream, VideoDecoder.VideoStream)
+            ? requests
+            : requests & ~(VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.Deinterlace | VPRequestType.ReConfigVP);
+    }
 
     VideoProcessors VPSelection(out bool supportsFlyleaf, out D3InputConfig d3Input)
     {

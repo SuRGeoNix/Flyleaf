@@ -21,7 +21,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     readonly CheckBox enabled = new() { Content = "Enable subtitles" };
     readonly Button track = Button("Choose subtitle track  ▾");
     readonly Button load = Button("Load subtitle file…");
-    readonly TextBlock details = Text("Open a video to load subtitles.", true);
+    readonly TextBlock details = Text("Open a video for subtitles or an audio file for lyrics.", true);
     readonly TextBlock feedback = Text("", true);
     readonly Border synchronization;
     readonly Action refreshDelay;
@@ -74,6 +74,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
             player.PropertyChanged -= PlayerChanged;
             player.Subtitles.PropertyChanged -= SubtitlesChanged;
             player.Video.PropertyChanged -= PlayerChanged;
+            player.Audio.PropertyChanged -= PlayerChanged;
             player.OpenCompleted -= OpenChanged;
             player.OpenPlaylistItemCompleted -= OpenChanged;
             player.OpenSubtitlesStreamCompleted -= OpenChanged;
@@ -90,6 +91,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
             player.PropertyChanged += PlayerChanged;
             player.Subtitles.PropertyChanged += SubtitlesChanged;
             player.Video.PropertyChanged += PlayerChanged;
+            player.Audio.PropertyChanged += PlayerChanged;
             player.OpenCompleted += OpenChanged;
             player.OpenPlaylistItemCompleted += OpenChanged;
             player.OpenSubtitlesStreamCompleted += OpenChanged;
@@ -104,7 +106,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     }
     void SubtitlesChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(Subtitles.SubsText)) QueueRefresh();
+        if (e.PropertyName is not (nameof(Subtitles.SubsText) or nameof(Subtitles.ActiveLyricSpan))) QueueRefresh();
     }
     void OpenChanged(object? sender, object e)
     {
@@ -134,7 +136,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     {
         var available = player is { IsDisposed: false };
         enabled.IsEnabled = available;
-        load.IsEnabled = available && player!.Video.IsOpened;
+        load.IsEnabled = available && (player!.Video.IsOpened || player.Audio.IsOpened);
         track.IsEnabled = available && (player!.Subtitles.Streams.Count > 0 || player.Playlist.Selected?.ExternalSubtitlesStreams.Count > 0);
         synchronization.IsEnabled = available && player!.Subtitles.IsOpened;
         var external = available ? player!.Playlist.Selected?.ExternalSubtitlesStream : null;
@@ -142,7 +144,8 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
             ? external?.Title is { Length: > 0 } title ? title + "  ▾" : $"Track {player.Subtitles.StreamIndex + 1} · {player.Subtitles.Codec}  ▾"
             : "Choose subtitle track  ▾";
         details.Text = available && player!.Subtitles.IsOpened ? $"{player.Subtitles.Codec} · {(external == null ? "Embedded subtitles" : "External subtitles")}" :
-            load.IsEnabled ? "Choose an available track or load a subtitle file." : "Open a video to load subtitles.";
+            !load.IsEnabled ? "Open a video for subtitles or an audio file for lyrics." :
+            player!.Video.IsOpened ? "Choose an available track or load a subtitle file." : "Load an LRC lyrics file.";
         refreshDelay();
     }
 
@@ -161,10 +164,13 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     }
     void LoadFile()
     {
-        if (player is not { IsDisposed: false } target || !target.Video.IsOpened) return;
-        var dialog = new OpenFileDialog { Title = "Load subtitles", Filter = "Subtitle files|*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup;*.ttml|All files|*.*" };
+        if (player is not { IsDisposed: false } target || (!target.Video.IsOpened && !target.Audio.IsOpened)) return;
+        var dialog = target.Video.IsOpened
+            ? new OpenFileDialog { Title = "Load subtitles", Filter = "Subtitle files|*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.sup;*.ttml;*.lrc|All files|*.*" }
+            : new OpenFileDialog { Title = "Load lyrics", Filter = "LRC lyrics|*.lrc" };
         using var hold = FlyleafPopupActivity.Hold(target);
-        if (dialog.ShowDialog(Window.GetWindow(this)) != true || target.IsDisposed || !ReferenceEquals(player, target) || !target.Video.IsOpened) return;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true || target.IsDisposed || !ReferenceEquals(player, target)
+            || (!target.Video.IsOpened && !target.Audio.IsOpened)) return;
         // Force subtitle dispatch even for extensions not recognized by the normal OpenAsync path.
         feedback.Text = "Opening subtitles…";
         target.OpenAsync(dialog.FileName, forceSubtitles: true);

@@ -357,6 +357,9 @@ public unsafe partial class DecoderContext : PluginHandler
 
         lock (SubtitlesDecoder.lockActions)
         {
+            if (SubtitlesDecoder.HasLyrics)
+                return 0;
+
             // Currently disabled as it will fail to seek within the queue the most of the times
             //lock (SubtitlesDemuxer.lockActions)
                 //if (SubtitlesDemuxer.SeekInQueue(seekTimestamp, forward) != 0)

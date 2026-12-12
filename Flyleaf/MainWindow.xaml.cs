@@ -113,6 +113,7 @@ public partial class MainWindow : Window
         Player = new Player(Profile.Player);
 
         InitializeComponent();
+        TitleBarLogo.ToolTip = $"Flyleaf v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
         MediaTitle.DataContext = MediaElement;
         QueueSearchButton.DataContext = MediaElement;
 

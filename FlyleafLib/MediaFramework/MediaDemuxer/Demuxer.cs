@@ -321,7 +321,7 @@ public unsafe partial class Demuxer : RunThreadBase
     public string Open(Stream stream)   => Open(null, stream);
     public string Open(string url, Stream stream) => Open(url, stream, null);
 
-    internal string Open(string url, Stream stream, IReadOnlyDictionary<string, string> formatOptions)
+    internal string Open(string url, Stream stream, IReadOnlyDictionary<string, string> formatOptions, string inputFormat = null)
     {
         bool    gotLockActions  = false;
         bool    gotLockFmtCtx   = false;
@@ -353,11 +353,12 @@ public unsafe partial class Demuxer : RunThreadBase
             fmtCtx->flags |= (FmtFlags2)Config.FormatFlags;
 
             // Force Format (url as input and Config.FormatOpt for options)
-            if (Config.ForceFormat != null)
+            inputFormat = Config.ForceFormat ?? inputFormat;
+            if (inputFormat != null)
             {
-                inFmt = av_find_input_format(Config.ForceFormat);
+                inFmt = av_find_input_format(inputFormat);
                 if (inFmt == null)
-                    return error = $"[av_find_input_format] {Config.ForceFormat} not found";
+                    return error = $"[av_find_input_format] {inputFormat} not found";
             }
 
             // Force Custom IO Stream Context (url should be null)

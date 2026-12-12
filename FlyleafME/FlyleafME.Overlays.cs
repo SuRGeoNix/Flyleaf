@@ -131,7 +131,7 @@ public partial class FlyleafME
     }
     void TextSubtitlesChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(Subtitles.SubsText) or nameof(Subtitles.Enabled) or nameof(Subtitles.IsOpened) or nameof(Subtitles.SubsRenderer) or nameof(Subtitles.Codec))
+        if (e.PropertyName is nameof(Subtitles.SubsText) or nameof(Subtitles.ActiveLyricSpan) or nameof(Subtitles.Enabled) or nameof(Subtitles.IsOpened) or nameof(Subtitles.SubsRenderer) or nameof(Subtitles.Codec))
             QueueSubtitleText();
         if (e.PropertyName == nameof(Subtitles.Delay)) Feedback(sender, () => $"Subtitle delay {overlayPlayer!.Subtitles.Delay / (double)TimeSpan.TicksPerMillisecond:0.###} ms", playbackOnly: true);
         if (e.PropertyName == nameof(Subtitles.Enabled)) Feedback(sender, () => overlayPlayer!.Subtitles.Enabled ? "Subtitles on" : "Subtitles off", playbackOnly: true);
@@ -178,10 +178,13 @@ public partial class FlyleafME
         var player = overlayPlayer is { IsDisposed: false } ? overlayPlayer : null;
         ObserveTextRenderer(player?.Renderer);
         subtitleText.VideoViewport = overlayRenderer is { } renderer && player?.Video.Stream is { } stream
-            ? renderer.GetVideoViewport(stream) : Rect.Empty;
+            ? renderer.GetVideoViewport(stream)
+            : player is { Audio.IsOpened: true, Video.IsOpened: false } ? new Rect(0, 0, 1, 1) : Rect.Empty;
         var subtitles = player?.Subtitles is { Enabled: true, IsOpened: true } active ? active : null;
         subtitleText.IsWebVtt = subtitles is { Codec: "webvtt", SubsRenderer.Mode: SubtitlesRenderMode.Text };
-        subtitleText.Text = subtitles?.SubsText ?? "";
+        var highlight = subtitles?.ActiveLyricSpan;
+        subtitleText.Text = highlight?.Text ?? subtitles?.SubsText ?? "";
+        subtitleText.ActiveLyricSpan = highlight is { } span ? (span.Start, span.Length) : null;
         UpdateSubtitleBarObservation();
     }
 

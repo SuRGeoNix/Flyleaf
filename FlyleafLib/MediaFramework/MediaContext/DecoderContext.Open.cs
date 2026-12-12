@@ -625,7 +625,17 @@ public partial class DecoderContext
             else if (extStream is ExternalAudioStream)
                 OnOpenExternalAudioStreamCompleted((OpenExternalAudioStreamCompletedArgs)args);
             else
+            {
+                if (args is { Success: false } && (SubtitlesDecoder.HasLyrics || GetUrlExtention(extStream.Url ?? "") == "lrc"))
+                {
+                    if (SubtitlesDecoder.HasLyrics)
+                        SubtitlesDecoder.Dispose();
+                    if (Playlist.Selected.ExternalSubtitlesStream == extStream)
+                        Playlist.Selected.ExternalSubtitlesStream = null;
+                }
+
                 OnOpenExternalSubtitlesStreamCompleted((OpenExternalSubtitlesStreamCompletedArgs)args);
+            }
         }
     }
 
@@ -860,6 +870,19 @@ public partial class DecoderContext
                     ClosedSubtitlesStream = null;
             }
 
+            if (VideoStream == null && AudioStream != null)
+            {
+                SearchLocalSubtitles();
+                if (sessionId != OpenItemCounter || Interrupt)
+                    return;
+
+                var lyrics = Playlist.Selected.ExternalSubtitlesStreams.FirstOrDefault(stream =>
+                    GetUrlExtention(stream.Url ?? "") == "lrc");
+                if (lyrics != null)
+                    Open(lyrics);
+                return;
+            }
+
             // High Suggest (first lang priority + high rating + already converted/downloaded)
             // 2. Check embedded steams for high suggest
             if (Config.Subtitles.Languages.Count > 0)
@@ -992,6 +1015,15 @@ public partial class DecoderContext
                     options.Remove("cookies");
                 else
                     options["cookies"] = cookies;
+            }
+
+            bool isLyrics = demuxer.Type == MediaType.Subs && GetUrlExtention(url ?? "") == "lrc";
+            if (isLyrics)
+            {
+                if (stream == null && File.Exists(url))
+                    stream = Demuxer.ReadLocalLyrics(url);
+
+                return demuxer.Open(url, stream, options, "lrc");
             }
 
             var warmup = player != null && ReferenceEquals(demuxer, VideoDemuxer)

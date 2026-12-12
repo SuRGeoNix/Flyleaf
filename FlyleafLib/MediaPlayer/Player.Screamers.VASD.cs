@@ -45,7 +45,7 @@ unsafe partial class Player
             }
         }
 
-        if (Subtitles.isOpened && Subtitles.Enabled)
+        if (Subtitles.isOpened && Subtitles.Enabled && !SubtitlesDecoder.HasLyrics)
         {
             lock (lockSubtitles)
             if (SubtitlesDecoder.OnVideoDemuxer)

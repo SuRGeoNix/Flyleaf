@@ -66,12 +66,19 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
             av_dict_free(&avopt);
         }
 
+        if (demuxer.Name == "lrc")
+        {
+            UseBasicText();
+            return LoadLyrics();
+        }
+
         OpenSubtitleRenderer();
         return true;
     }
 
     protected override void DisposeInternal()
     {
+        Volatile.Write(ref lyrics, null);
         DisposeFrames();
         bitmapOutput = false;
         lock (lockSubtitleRenderer)
@@ -96,6 +103,12 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
 
     protected override void RunInternal()
     {
+        if (HasLyrics)
+        {
+            Status = Status.Ended;
+            return;
+        }
+
         int ret = 0;
         int allowedErrors = Config.Subtitles.MaxErrors;
 

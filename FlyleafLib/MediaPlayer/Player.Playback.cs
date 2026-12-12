@@ -192,7 +192,11 @@ partial class Player
                 {
                     string readError = (seekReadFailure ?? MainDemuxer?.ReadFailure)?.Message;
                     if (decoderHasEnded && readError == null)
+                    {
                         status = Status.Ended;
+                        if (SubtitlesDecoder.HasLyrics)
+                            Subtitles.ClearSubsText();
+                    }
                     else
                     {
                         stoppedWithError = readError ?? (MainDemuxer?.Interrupter.Timedout == true ? "Timeout" : null);
