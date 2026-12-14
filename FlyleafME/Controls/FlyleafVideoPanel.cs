@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using FlyleafLib.MediaFramework.MediaRenderer;
 using FlyleafLib.MediaPlayer;
 using static Flyleaf.Controls.WPF.FlyleafPanelUI;
@@ -31,6 +32,11 @@ public sealed class FlyleafVideoPanel : StackPanel
     readonly Button aspect = Button("Keep  ▾");
     readonly Button rotation = Button("0°  ▾");
     readonly Button processor = Button("Auto  ▾");
+    readonly ComboBox nvidiaMode = new() { SelectedValuePath = nameof(Tag) };
+    readonly StackPanel picture = new();
+    readonly StackPanel nvidiaSettings = new() { Visibility = Visibility.Collapsed };
+    readonly TextBlock nvidiaFeedback = Text("", true);
+    readonly DispatcherTimer nvidiaRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
     readonly Button deinterlace = Button("Auto  ▾");
     readonly Button split = Button("None  ▾");
     readonly TextBlock details = Text("Open a video to choose its track.", true);
@@ -53,6 +59,10 @@ public sealed class FlyleafVideoPanel : StackPanel
     FlyleafPanelContext? observedContext;
     Player? player;
     Renderer? renderer;
+    GPUAdapter? nvidiaAdapter;
+    NvidiaVideoSuperResolutionMode? nvidiaCurrent;
+    bool nvidiaReading, nvidiaApplying;
+    int nvidiaModeRevision;
     ContextMenu? openMenu;
     CropRect? displayedCrop;
     VideoProjection? displayedProjection;
@@ -69,7 +79,6 @@ public sealed class FlyleafVideoPanel : StackPanel
         DockPanel.SetDock(enabled, Dock.Left); header.Children.Add(enabled); header.Children.Add(track);
         Children.Add(header); Children.Add(details); Children.Add(feedback);
         Children.Add(Section("Capture input", capture));
-        var picture = new StackPanel();
         var panoBody = new StackPanel();
         var views = new[] { (Title: "Picture", Body: picture), (Title: "Framing", Body: framing), (Title: "Projection", Body: panoBody) };
         var navigation = new WrapPanel { Margin = new Thickness(0, 12, 0, 8) };
@@ -90,6 +99,19 @@ public sealed class FlyleafVideoPanel : StackPanel
         }
         Children.Add(navigation); foreach (var view in views) Children.Add(view.Body); Select(0);
 
+        nvidiaMode.SetResourceReference(StyleProperty, "FlyleafME.ComboBoxStyle");
+        System.Windows.Automation.AutomationProperties.SetName(nvidiaMode, "NVIDIA VSR mode");
+        NvidiaVideoSuperResolutionMode[] modes =
+        [
+            NvidiaVideoSuperResolutionMode.Off, NvidiaVideoSuperResolutionMode.Auto,
+            NvidiaVideoSuperResolutionMode.Quality1, NvidiaVideoSuperResolutionMode.Quality2,
+            NvidiaVideoSuperResolutionMode.Quality3, NvidiaVideoSuperResolutionMode.Quality4
+        ];
+        foreach (var mode in modes)
+            nvidiaMode.Items.Add(new ComboBoxItem { Content = NvidiaModeLabel(mode), Tag = mode });
+        nvidiaSettings.Children.Add(EditorRow("NVIDIA VSR", nvidiaMode));
+        nvidiaSettings.Children.Add(nvidiaFeedback);
+        picture.Children.Add(nvidiaSettings);
         picture.Children.Add(EditorRow("Processor", processor)); picture.Children.Add(effective);
         filters.SetBinding(FlyleafVideoFiltersPanel.ContextProperty, new Binding(nameof(Context)) { Source = this });
         filters.Margin = new Thickness(0, 10, 0, 0); picture.Children.Add(filters);
@@ -188,6 +210,20 @@ public sealed class FlyleafVideoPanel : StackPanel
         aspect.Click += (_, _) => ChooseAspect();
         rotation.Click += (_, _) => Choose(rotation, new[] { ("0°", 0u), ("90°", 90u), ("180°", 180u), ("270°", 270u) }, r => r.Rotation, (r, v) => r.Rotation = v);
         processor.Click += (_, _) => Choose(processor, new[] { ("Auto", VideoProcessors.Auto), ("FlyleafVP", VideoProcessors.Flyleaf), ("D3D11VP", VideoProcessors.D3D11), ("Software fallback", VideoProcessors.SwsScale) }, r => r.PreferredVideoProcessor, (r, v) => r.PreferredVideoProcessor = v);
+        nvidiaMode.SelectionChanged += async (_, _) =>
+        {
+            if (nvidiaMode.SelectedValue is NvidiaVideoSuperResolutionMode mode)
+                await ApplyNvidiaModeAsync(mode);
+        };
+        IDisposable? nvidiaActivity = null;
+        nvidiaMode.DropDownOpened += (_, _) => nvidiaActivity = FlyleafPopupActivity.Hold(player);
+        nvidiaMode.DropDownClosed += (_, _) =>
+        {
+            nvidiaActivity?.Dispose();
+            nvidiaActivity = null;
+        };
+        picture.IsVisibleChanged += (_, _) => UpdateNvidiaRefresh();
+        nvidiaRefresh.Tick += async (_, _) => await ReadNvidiaModeAsync();
         deinterlace.Click += (_, _) => Choose(deinterlace, new[] { ("Auto", DeInterlace.Auto), ("Off / Progressive", DeInterlace.Progressive), ("Top field first", DeInterlace.TopField), ("Bottom field first", DeInterlace.BottomField) }, r => r.DeInterlace, (r, v) => r.DeInterlace = v);
         split.Click += (_, _) => Choose(split, Enum.GetValues<SplitFrameAlphaPosition>().Select(v => (v.ToString(), v)), r => r.SplitFrameAlphaPosition, (r, v) => r.SplitFrameAlphaPosition = v);
         customRatio.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyRatio(); e.Handled = true; } };
@@ -368,6 +404,7 @@ public sealed class FlyleafVideoPanel : StackPanel
             renderer.PropertyChanged -= RendererChanged; renderer.ViewportChanged -= ViewportChanged;
             renderer.Pano360.PropertyChanged -= RendererChanged;
         }
+        ObserveNvidiaAdapter(null);
         renderer = null; displayedCrop = null; displayedProjection = null;
         foreach (var number in numbers) number.Dirty = false;
     }
@@ -389,6 +426,7 @@ public sealed class FlyleafVideoPanel : StackPanel
         if (player != null)
         {
             player.PropertyChanged -= PlayerChanged; player.Video.PropertyChanged -= VideoChanged;
+            player.Config.Video.PropertyChanged -= VideoSettingsChanged;
             player.OpenCompleted -= OpenChanged; player.OpenPlaylistItemCompleted -= OpenChanged;
             player.OpenVideoStreamCompleted -= OpenChanged; player.OpenExternalVideoStreamCompleted -= OpenChanged;
         }
@@ -400,6 +438,7 @@ public sealed class FlyleafVideoPanel : StackPanel
         if (player != null)
         {
             player.PropertyChanged += PlayerChanged; player.Video.PropertyChanged += VideoChanged;
+            player.Config.Video.PropertyChanged += VideoSettingsChanged;
             player.OpenCompleted += OpenChanged; player.OpenPlaylistItemCompleted += OpenChanged;
             player.OpenVideoStreamCompleted += OpenChanged; player.OpenExternalVideoStreamCompleted += OpenChanged;
             enabled.SetBinding(ToggleButton.IsCheckedProperty, new Binding("Enabled") { Source = player.Video, Mode = BindingMode.TwoWay });
@@ -415,6 +454,108 @@ public sealed class FlyleafVideoPanel : StackPanel
         if (e.PropertyName is not (nameof(Video.FPSCurrent) or nameof(Video.FramesDisplayed) or nameof(Video.FramesDropped) or nameof(Video.BitRate))) QueueRefresh();
     }
     void RendererChanged(object? sender, PropertyChangedEventArgs e) => QueueRefresh();
+    void VideoSettingsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Config.VideoConfig.SuperResolution)) QueueRefresh();
+    }
+
+    void ObserveNvidiaAdapter(GPUAdapter? adapter)
+    {
+        if (ReferenceEquals(nvidiaAdapter, adapter)) return;
+
+        nvidiaAdapter = adapter;
+        nvidiaModeRevision++;
+        nvidiaCurrent = null;
+        nvidiaMode.IsDropDownOpen = false;
+        nvidiaFeedback.Text = "";
+        UpdateNvidiaRefresh();
+    }
+
+    void UpdateNvidiaRefresh()
+    {
+        nvidiaRefresh.Stop();
+        if (nvidiaAdapter == null || !picture.IsVisible) return;
+
+        nvidiaRefresh.Start();
+        _ = ReadNvidiaModeAsync();
+    }
+
+    async Task ReadNvidiaModeAsync()
+    {
+        if (nvidiaReading || nvidiaApplying || nvidiaAdapter == null ||
+            !picture.IsVisible || Window.GetWindow(this)?.WindowState == WindowState.Minimized) return;
+
+        int revision = nvidiaModeRevision;
+        nvidiaReading = true;
+        NvidiaVideoSuperResolutionMode? mode;
+        try { mode = await NvidiaVideoSuperResolution.TryGetModeAsync().ConfigureAwait(false); }
+        catch (Exception) { mode = null; }
+
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            nvidiaReading = false;
+            if (revision != nvidiaModeRevision) return;
+
+            bool changed = mode.HasValue && nvidiaCurrent.HasValue && mode != nvidiaCurrent;
+            nvidiaCurrent = mode;
+            if (!mode.HasValue) nvidiaRefresh.Stop();
+            if (changed) renderer?.RefreshNvidiaSuperResolution();
+            RefreshNvidiaSettings();
+        }));
+    }
+
+    void RefreshNvidiaSettings()
+    {
+        ObserveNvidiaAdapter(player?.Config.Video.SuperResolution == true &&
+            renderer is { SupportsNvidiaSuperResolution: true } target ? target.GPUAdapter : null);
+        nvidiaSettings.Visibility = nvidiaCurrent.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (nvidiaCurrent is not { } current) return;
+
+        nvidiaMode.IsEnabled = !nvidiaApplying;
+        if (!nvidiaApplying)
+            nvidiaMode.SelectedValue = current;
+
+        string status = player?.Video.IsOpened == true && renderer?.VideoProcessor != VideoProcessors.D3D11
+            ? "\nRequires D3D11VP for this video." : "";
+        nvidiaMode.ToolTip = "NVIDIA RTX Video Super Resolution. Changes the shared driver setting for apps using RTX Video." + status;
+        nvidiaFeedback.Visibility = nvidiaFeedback.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    static string NvidiaModeLabel(NvidiaVideoSuperResolutionMode mode) => mode switch
+    {
+        NvidiaVideoSuperResolutionMode.Off => "Off",
+        NvidiaVideoSuperResolutionMode.Auto => "Auto",
+        _ => $"Quality {(int)mode}"
+    };
+
+    async Task ApplyNvidiaModeAsync(NvidiaVideoSuperResolutionMode mode)
+    {
+        if (nvidiaApplying || player?.Config.Video.SuperResolution != true || !nvidiaCurrent.HasValue || nvidiaCurrent == mode ||
+            renderer is not { SupportsNvidiaSuperResolution: true } target) return;
+        int revision = ++nvidiaModeRevision;
+        nvidiaApplying = true;
+        nvidiaFeedback.Text = "";
+        RefreshNvidiaSettings();
+        NvidiaVideoSuperResolutionMode? applied = null;
+        string? error = null;
+        try { applied = await NvidiaVideoSuperResolution.SetModeAsync(mode).ConfigureAwait(false); }
+        catch (Exception ex) { error = ex.Message; }
+
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            nvidiaApplying = false;
+            if (applied.HasValue)
+                target.RefreshNvidiaSuperResolution();
+            if (revision == nvidiaModeRevision)
+            {
+                if (applied.HasValue)
+                    nvidiaCurrent = applied;
+                nvidiaFeedback.Text = error ?? "";
+            }
+            if (IsLoaded)
+                RefreshNvidiaSettings();
+        }));
+    }
     void ViewportChanged(object? sender, EventArgs e) => QueueRefresh();
     void OpenChanged(object? sender, object e)
     {
@@ -492,6 +633,7 @@ public sealed class FlyleafVideoPanel : StackPanel
         deinterlace.Content = (renderer?.DeInterlace switch { DeInterlace.Progressive => "Off / Progressive", DeInterlace.TopField => "Top field first", DeInterlace.BottomField => "Bottom field first", _ => "Auto" }) + "  ▾";
         split.Content = $"{renderer?.SplitFrameAlphaPosition.ToString() ?? "None"}  ▾";
         effective.Text = available && player!.Video.IsOpened && renderer != null ? $"Active processor: {ProcessorName(renderer.VideoProcessor)}" : "No active processor";
+        RefreshNvidiaSettings();
         if (!customRatio.IsKeyboardFocusWithin) customRatio.Text = renderer?.AspectRatioCustom.ToString() ?? "16:9";
         var crop = renderer?.Crop ?? CropRect.Empty;
         if (displayedCrop != crop)

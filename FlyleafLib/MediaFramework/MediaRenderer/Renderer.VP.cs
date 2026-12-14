@@ -138,7 +138,8 @@ public unsafe partial class Renderer
         var stream = scfg;
         return stream != null && ReferenceEquals(stream, VideoDecoder.VideoStream)
             ? requests
-            : requests & ~(VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.Deinterlace | VPRequestType.ReConfigVP);
+            : requests & ~(VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.Deinterlace |
+                          VPRequestType.ReConfigVP | VPRequestType.UpdateNvidiaSuperResolution);
     }
 
     VideoProcessors VPSelection(out bool supportsFlyleaf, out D3InputConfig d3Input)
@@ -185,7 +186,7 @@ public unsafe partial class Renderer
             // Alpha | Split Frame Alpha | HV Flip | BT.2020/HDR
             FLDoviSupported() || scfg.ColorSpace == ColorSpace.BT2020 || scfg.iccData != null || userHFlip || userVFlip || SplitFrameAlphaPosition != SplitFrameAlphaPosition.None || scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha) ||
             // SW w/o Deinterlace | Super Resolution
-            (!VideoDecoder.HWAccelerated && fieldType == VideoFrameFormat.Progressive && !ucfg.SuperResolution);
+            (!VideoDecoder.HWAccelerated && fieldType == VideoFrameFormat.Progressive && !IsSuperResolutionRequestedForInput());
 
         // Auto can select Flyleaf before probing any D3D11 resources.
         if (preferred != VideoProcessors.D3D11 && supportsFlyleaf && requiresFL)
@@ -213,10 +214,12 @@ public unsafe partial class Renderer
 
         return true; // todo
     }
-    internal void VPSwitchCheck()
-    {   // User's VP Switch
-        if (scfg != null && VideoProcessor != VPSelection(out _, out _))
-            VPRequest(VPRequestType.ReConfigVP);
+    internal void VPSwitchCheck(VPRequestType request = VPRequestType.Empty)
+    {
+        if (scfg != null && ReferenceEquals(scfg, VideoDecoder.VideoStream) && VideoProcessor != VPSelection(out _, out _))
+            request |= VPRequestType.ReConfigVP;
+
+        VPRequest(request);
     }
     void VPSwitch()
     {   // Called from ProcessRequests (RenderLoop) | lockRenderLoops
@@ -344,6 +347,7 @@ public unsafe partial class Renderer
 
                 if (oldVP == VideoProcessors.D3D11)
                 {
+                    DisableSuperRes();
                     SwapChain.VPOV?.Dispose();
                     context.VSSetShader(vsMain);
                     psIdPrev = null;
@@ -707,4 +711,5 @@ enum VPRequestType
     UpdateHDR       = 1 << 10,
     UpdatePano      = 1 << 11,  // Flyleaf - projection constants
     UpdateSwapChain = 1 << 12,  // SDR <-> HDR/scRGB output
+    UpdateNvidiaSuperResolution = 1 << 13, // D3D11
 }

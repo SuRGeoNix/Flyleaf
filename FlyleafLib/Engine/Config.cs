@@ -605,8 +605,24 @@ public class Config : NotifyPropertyChanged
         float _targetHDRPeakNits = -1;
 
         /// <summary>Requests Super Resolution for eligible video on the D3D11 processor. <see cref="Renderer.SuperResolution"/> reports renderer state.</summary>
-        public bool             SuperResolution             { get => _SuperResolution;  set { if (Set(ref _SuperResolution, value)) player?.Renderer?.VPRequest(VPRequestType.Viewport); } }
+        public bool             SuperResolution             { get => _SuperResolution;  set { if (Set(ref _SuperResolution, value)) player?.Renderer?.UpdateSuperResolution(); } }
         internal bool _SuperResolution;
+
+        /// <summary>Allows Super Resolution for supported inputs above 8 bits per component. Experimental.</summary>
+        public bool SuperResolutionAllowHigherBitDepths
+        {
+            get => superResolutionAllowHigherBitDepths;
+            set { if (Set(ref superResolutionAllowHigherBitDepths, value) && SuperResolution) player?.Renderer?.UpdateSuperResolution(); }
+        }
+        bool superResolutionAllowHigherBitDepths;
+
+        /// <summary>Allows Super Resolution for supported RGB inputs in addition to YUV. Experimental.</summary>
+        public bool SuperResolutionAllowRgb
+        {
+            get => superResolutionAllowRgb;
+            set { if (Set(ref superResolutionAllowRgb, value) && SuperResolution) player?.Renderer?.UpdateSuperResolution(); }
+        }
+        bool superResolutionAllowRgb;
 
         /// <summary>Requests hardware video decoding on decoder setup. <see cref="MediaPlayer.Video.HWAcceleration"/> reports the effective result.</summary>
         public bool             HWAcceleration           { get; set; } = true;

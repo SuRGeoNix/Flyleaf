@@ -19,6 +19,8 @@ public sealed class FlyleafVideoSettings : FlyleafSettingsEditor
             var defaults = Defaults();
             c.VSync = defaults.VSync; c.MaxOutputFps = defaults.MaxOutputFps; c.ClearScreen = defaults.ClearScreen;
             c.BackColor = defaults.BackColor; c.AllowHDRSwapchain = defaults.AllowHDRSwapchain; c.SuperResolution = defaults.SuperResolution; c.DoubleRate = defaults.DoubleRate;
+            c.SuperResolutionAllowHigherBitDepths = defaults.SuperResolutionAllowHigherBitDepths;
+            c.SuperResolutionAllowRgb = defaults.SuperResolutionAllowRgb;
             c.UpscalingFilter = defaults.UpscalingFilter;
             c.DownscalingFilter = defaults.DownscalingFilter;
         }, background: true);
@@ -28,7 +30,9 @@ public sealed class FlyleafVideoSettings : FlyleafSettingsEditor
         Toggle(display, "Clear video on open, stop and close", "Applies to subsequent clear operations.", () => c.ClearScreen, v => c.ClearScreen = v);
         ColorEntry(display, "Video background", () => c.BackColor, v => c.BackColor = v);
         Toggle(display, "Allow HDR output", "Requests swapchain reconfiguration now. HDR output also requires Windows HDR on the active display; SDR remains the fallback.", () => c.AllowHDRSwapchain, v => c.AllowHDRSwapchain = v, background: true);
-        Toggle(display, "Super resolution", "Updates the current viewport when supported by the GPU and D3D11 video processor.", () => c.SuperResolution, v => c.SuperResolution = v, background: true);
+        Toggle(display, "Super resolution", "Requests GPU super resolution for eligible video using D3D11VP.", () => c.SuperResolution, v => c.SuperResolution = v, background: true);
+        Toggle(display, "Allow higher bit depths", "Experimental. Allow super resolution for compatible D3D11VP inputs above 8 bits per component.", () => c.SuperResolutionAllowHigherBitDepths, v => c.SuperResolutionAllowHigherBitDepths = v, background: true);
+        Toggle(display, "Allow RGB", "Experimental. Allow super resolution for compatible D3D11VP RGB inputs in addition to YUV.", () => c.SuperResolutionAllowRgb, v => c.SuperResolutionAllowRgb = v, background: true);
         Choice(display, "Flyleaf VP upscaling", () => c.UpscalingFilter, v => c.UpscalingFilter = v,
             [(VideoUpscalingFilter.Bilinear, "Bilinear"), (VideoUpscalingFilter.CatmullRom, "Catmull–Rom")]);
         Choice(display, "Flyleaf VP downscaling", () => c.DownscalingFilter, v => c.DownscalingFilter = v,

@@ -21,14 +21,18 @@ public unsafe partial class Renderer
 
             // Check NVidia Super Resolution availability
             if (gpuAdapter.Vendor == GPUVendor.Nvidia)
-                fixed(uint* ptr = &d3CacheEntry.SuperResNvidiaAvailable)
-                    vc.VideoProcessorGetStreamExtension(vp, 0, GUID_SUPERRES_NVIDIA, sizeof(uint), (nint)ptr);
+            {
+                uint available = 0;
+                d3CacheEntry.SuperResNvidiaAvailable =
+                    vc.VideoProcessorGetStreamExtension(vp, 0, GUID_SUPERRES_NVIDIA, sizeof(uint), (nint)(&available)).Success &&
+                    available == 1;
+            }
 
             d3CacheEntry.Failed = false;
             Monitor.Exit(d3CacheEntry);
         }
 
-        superResNvidiaAvailable = d3CacheEntry.SuperResNvidiaAvailable == 1;
+        superResNvidiaAvailable = d3CacheEntry.SuperResNvidiaAvailable;
 
         lock (ucfg.lockD3Filters)
             foreach (var filter in D3CacheEntry.AllFilters)
@@ -198,7 +202,7 @@ class D3CacheEntry
                 Filters = [];
 
     public bool Failed  = true;
-    public uint SuperResNvidiaAvailable;
+    public bool SuperResNvidiaAvailable;
 
     public static D3CacheEntry Get(long luid, out bool needsFillUnlock)
     {

@@ -23,6 +23,23 @@ public unsafe partial class Renderer
 
     public VideoFrameFormat         FieldType       { get; private set; } = VideoFrameFormat.Progressive;
     public bool                     SuperResolution { get; private set; }
+    /// <summary>Whether this renderer's NVIDIA adapter exposes the D3D11 super resolution extension.</summary>
+    public bool                     SupportsNvidiaSuperResolution => !Disposed && vp != null && GPUAdapter?.Vendor == GPUVendor.Nvidia && superResNvidiaAvailable;
+
+    internal void UpdateSuperResolution()
+    {
+        if (PreferredVideoProcessor == VideoProcessors.Auto && !VideoDecoder.HWAccelerated)
+            VPSwitchCheck(VPRequestType.Viewport);
+        else
+            VPRequest(VPRequestType.Viewport);
+    }
+
+    /// <summary>Reapplies the playback request and refreshes the frame after the NVIDIA driver mode changes.</summary>
+    public void RefreshNvidiaSuperResolution()
+    {
+        if (SupportsNvidiaSuperResolution && VideoProcessor == VideoProcessors.D3D11)
+            VPRequest(VPRequestType.UpdateNvidiaSuperResolution);
+    }
 
     ID3D11VideoDevice               vd;
     ID3D11VideoProcessor            vp;
@@ -651,23 +668,20 @@ public unsafe partial class Renderer
         psUVIdPrev  = psUVId;
     }
 
-    void D3SetViewport(int width, int height)
+    void D3SetViewport(int width, int height, bool refreshNvidiaSuperResolution)
     {   // NOTE: D3 expects even width/height for output/dst (it will crop it internally)
         SetViewport(width, height);
 
         Viewport view = Viewport;
 
-        if (!ucfg.SuperResolution)
-            DisableSuperRes();
+        bool quarterTurn = rotation is 90 or 270;
+        var sourceWidth = quarterTurn ? VisibleHeight : VisibleWidth;
+        var sourceHeight = quarterTurn ? VisibleWidth : VisibleHeight;
+
+        if (IsSuperResolutionRequestedForInput() && (view.Width > sourceWidth || view.Height > sourceHeight))
+            EnableSuperRes(refreshNvidiaSuperResolution);
         else
-        {   // Seems it crashes with 10-bit | RGB/GRAY?
-            if (scfg.PixelComp0Depth == 8 && scfg.ColorType == ColorType.YUV &&
-               (((rotation ==  0 || rotation == 180) && view.Width > VisibleWidth  || view.Height > VisibleHeight) ||
-                ((rotation == 90 || rotation == 270) && view.Width > VisibleHeight || view.Height > VisibleWidth)))
-                EnableSuperRes();
-            else
-                DisableSuperRes();
-        }
+            DisableSuperRes();
 
         d3CanPresent = D3ApplyViewport(view, width, height, out d3PaddingBlit);
     }
@@ -851,6 +865,12 @@ public unsafe partial class Renderer
     }
 
     #region Super Resolution
+    // Higher bit depths and RGB are opt-in because inputs outside the default have crashed in the vendor extension.
+    bool IsSuperResolutionRequestedForInput() =>
+        ucfg.SuperResolution && !scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) &&
+        (scfg.PixelComp0Depth == 8 || (ucfg.SuperResolutionAllowHigherBitDepths && scfg.PixelComp0Depth > 8)) &&
+        (scfg.ColorType == ColorType.YUV || (ucfg.SuperResolutionAllowRgb && scfg.ColorType == ColorType.RGB));
+
     [StructLayout(LayoutKind.Sequential)]
     struct SuperResNvidia(bool enable)
     {
@@ -877,9 +897,9 @@ public unsafe partial class Renderer
     }
     static readonly Guid            GUID_SUPERRES_INTEL     = Guid.Parse("edd1d4b9-8659-4cbc-a4d6-9831a2163ac3");
 
-    void EnableSuperRes()
+    void EnableSuperRes(bool refreshNvidia)
     {
-        if (SuperResolution)
+        if (SuperResolution && (!refreshNvidia || gpuAdapter.Vendor != GPUVendor.Nvidia))
             return;
 
         if (gpuAdapter.Vendor == GPUVendor.Nvidia)
@@ -888,13 +908,22 @@ public unsafe partial class Renderer
                 return;
 
             fixed (SuperResNvidia* ptr = &SuperResEnabledNvidia)
-                vc.VideoProcessorSetStreamExtension(vp, 0, GUID_SUPERRES_NVIDIA, (uint)sizeof(SuperResNvidia), (nint)ptr);
+                if (vc.VideoProcessorSetStreamExtension(vp, 0, GUID_SUPERRES_NVIDIA, (uint)sizeof(SuperResNvidia), (nint)ptr).Failure)
+                    return;
         }
         else if (gpuAdapter.Vendor == GPUVendor.Intel)
-            UpdateSuperResIntel(true);
+        {
+            if (!UpdateSuperResIntel(true))
+                return;
+        }
+        else
+            return;
 
-        SuperResolution = true;
-        RaiseUI(nameof(SuperResolution));
+        if (!SuperResolution)
+        {
+            SuperResolution = true;
+            RaiseUI(nameof(SuperResolution));
+        }
     }
 
     void DisableSuperRes()
@@ -912,26 +941,28 @@ public unsafe partial class Renderer
             UpdateSuperResIntel(false);
     }
 
-    void UpdateSuperResIntel(bool enabled)
+    bool UpdateSuperResIntel(bool enabled)
     {
-        IntPtr          paramPtr    = Marshal.AllocHGlobal(sizeof(uint));
-        SuperResIntel   intel       = new() { param = paramPtr };
-        GCHandle        handle      = GCHandle.Alloc(intel, GCHandleType.Pinned);
-            
-        intel.function = IntelFunction.kIntelVpeFnVersion;
-        Marshal.WriteInt32(paramPtr, 3); // kIntelVpeVersion3
-        vc.VideoProcessorSetOutputExtension(vp,     GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), handle.AddrOfPinnedObject());
+        uint param = 3; // kIntelVpeVersion3
+        SuperResIntel intel = new() { function = IntelFunction.kIntelVpeFnVersion, param = (nint)(&param) };
+        if (vc.VideoProcessorSetOutputExtension(vp, GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), (nint)(&intel)).Failure)
+            return false;
 
         intel.function = IntelFunction.kIntelVpeFnMode;
-        Marshal.WriteInt32(paramPtr, enabled ? 1 : 0); // kIntelVpeModePreproc : kIntelVpeModeNone
-        vc.VideoProcessorSetOutputExtension(vp,     GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), handle.AddrOfPinnedObject());
+        param = enabled ? 1u : 0u; // kIntelVpeModePreproc : kIntelVpeModeNone
+        if (vc.VideoProcessorSetOutputExtension(vp, GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), (nint)(&intel)).Failure)
+            return false;
 
         intel.function = IntelFunction.kIntelVpeFnScaling;
-        Marshal.WriteInt32(paramPtr, enabled ? 2 : 0); // kIntelVpeScalingSuperResolution : kIntelVpeScalingDefault
-        vc.VideoProcessorSetStreamExtension(vp, 0,  GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), handle.AddrOfPinnedObject());
-
-        handle.Free();
-        Marshal.FreeHGlobal(paramPtr);
+        param = enabled ? 2u : 0u; // kIntelVpeScalingSuperResolution : kIntelVpeScalingDefault
+        var result = vc.VideoProcessorSetStreamExtension(vp, 0, GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), (nint)(&intel));
+        if (result.Failure && enabled)
+        {
+            intel.function = IntelFunction.kIntelVpeFnMode;
+            param = 0; // kIntelVpeModeNone
+            vc.VideoProcessorSetOutputExtension(vp, GUID_SUPERRES_INTEL, (uint)sizeof(SuperResIntel), (nint)(&intel));
+        }
+        return result.Success;
     }
     #endregion
 
@@ -966,8 +997,9 @@ public unsafe partial class Renderer
             if (vpRequests.HasFlag(VPRequestType.AspectRatio))
                 SetAspectRatio();
 
-            if (vpRequests.HasFlag(VPRequestType.Viewport))
-                D3SetViewport(ControlWidth, ControlHeight);
+            bool refreshNvidiaSuperResolution = vpRequests.HasFlag(VPRequestType.UpdateNvidiaSuperResolution);
+            if (vpRequests.HasFlag(VPRequestType.Viewport) || refreshNvidiaSuperResolution)
+                D3SetViewport(ControlWidth, ControlHeight, refreshNvidiaSuperResolution);
 
             if (vpRequests.HasFlag(VPRequestType.Deinterlace))
                 D3Deinterlace();
