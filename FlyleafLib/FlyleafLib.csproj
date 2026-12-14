@@ -8,7 +8,7 @@
 	<PackageIconUrl />
 	<RepositoryUrl></RepositoryUrl>
 	<Description>Media Player .NET Library for WinUI 3/WPF/WinForms (based on FFmpeg/DirectX)</Description>
-	<Version>3.12.8</Version>
+	<Version>3.12.9</Version>
 	<Authors>SuRGeoNix</Authors>
 	<Copyright>SuRGeoNix © 2026</Copyright>
 	<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,15 +17,17 @@
 	<IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReleaseNotes>
-		- Demuxer: Preserve the underlying read error during rebuffering
-		- Interrupter: Track timeout and cancellation independently for each FFmpeg request
-		- DecoderContext: Drain the video decoder only on EOF and propagate the actual seek result
-		- Player: Scope seek cancellation to the active operation without interrupting subsequent reads
-		- Player: Introduce CommitSeek to prioritize the final seek position while allowing frame updates during paused seeking
-		- RunThreadBase: Fix playback restart after seeking leaves the decoder at EOF
-		- RunThreadBase: Improve worker thread synchronization to prevent lost wakeups during Pause/Stop and ensure proper shutdown before releasing resources
-		- AudioDecoder: Defer decoder teardown when audio output initialization fails
-		- VideoPreview: Prepare an independent preview demuxer during slow HTTP/HLS opens and defer renderer creation until the first thumbnail is requested
+		- Add built-in LRC and Enhanced LRC support, automatically load matching local sidecars during audio playback, and keep lines and words in sync during playback and seeks
+		- Expose the active Enhanced LRC text span through Player.Subtitles.ActiveLyricSpan for karaoke highlighting
+		- Honor the configured maximum line width for SubRip and scale subtitles with the playback surface, from 40% to 200% of the configured size at 1920 DIP
+		- Prevent crashes from video adjustments during audio-only playback
+		- Fall back to the Dolby Vision base layer if Full Enhancement Layer (FEL) setup fails
+		- Fix black lines during Catmull–Rom upscaling
+		- Expand FlyleafVP support for software-decoded formats, including packed 24-bit and 48-bit RGB/BGR, RGB/BGR 555 and 565, X2RGB10/X2BGR10, Y212/Y216, grayscale with alpha, and 16-bit and 32-bit floating-point grayscale and RGBA
+		- Expand FlyleafVP support for big-endian formats and fix big-endian Y210 shader selection and planar half-float GBR/GBRA sampling
+		- Add APIs to read and set NVIDIA RTX Video Super Resolution modes through the NVIDIA App runtime, with immediate D3D11 refresh including paused frames
+		- Use the rotated video dimensions to determine when to enable D3D11 super resolution, and fix Intel super resolution requests and driver error handling
+		- Add experimental super resolution options for higher bit depths and RGB, with eligibility limited to 8-bit YUV by default
 	</PackageReleaseNotes>
   </PropertyGroup>
 
