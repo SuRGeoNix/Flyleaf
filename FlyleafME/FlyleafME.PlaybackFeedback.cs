@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaPlayer;
 using static FlyleafLib.MediaFramework.MediaContext.DecoderContext;
 
@@ -24,7 +25,8 @@ public partial class FlyleafME
             p.OpenAudioStreamCompleted += DisplayOpenCompleted; p.OpenVideoStreamCompleted += DisplayOpenCompleted; p.OpenSubtitlesStreamCompleted += DisplayOpenCompleted;
             p.OpenExternalAudioStreamCompleted += DisplayOpenCompleted; p.OpenExternalVideoStreamCompleted += DisplayOpenCompleted; p.OpenExternalSubtitlesStreamCompleted += DisplayOpenCompleted;
             p.BufferingStarted += DisplayBuffering; p.BufferingCompleted += DisplayBuffered; p.PlaybackStopped += DisplayStopped;
-            p.SeekStarted += DisplaySeekStarted; p.SeekCompleted += DisplaySeekFinished; p.SeekResultCompleted += DisplaySeekCompleted;
+            p.SeekStarted += DisplaySeekStarted; p.SeekResultCompleted += DisplaySeekCompleted;
+            p.ChapterSeekCompleted += DisplayChapterSeekCompleted;
             p.SnapshotCompleted += DisplaySnapshot;
             Queue.PropertyChanged += DisplayQueueChanged;
             previousFeedbackStatus = p.Status; lastFeedbackError = "";
@@ -39,7 +41,8 @@ public partial class FlyleafME
             p.OpenAudioStreamCompleted -= DisplayOpenCompleted; p.OpenVideoStreamCompleted -= DisplayOpenCompleted; p.OpenSubtitlesStreamCompleted -= DisplayOpenCompleted;
             p.OpenExternalAudioStreamCompleted -= DisplayOpenCompleted; p.OpenExternalVideoStreamCompleted -= DisplayOpenCompleted; p.OpenExternalSubtitlesStreamCompleted -= DisplayOpenCompleted;
             p.BufferingStarted -= DisplayBuffering; p.BufferingCompleted -= DisplayBuffered; p.PlaybackStopped -= DisplayStopped;
-            p.SeekStarted -= DisplaySeekStarted; p.SeekCompleted -= DisplaySeekFinished; p.SeekResultCompleted -= DisplaySeekCompleted;
+            p.SeekStarted -= DisplaySeekStarted; p.SeekResultCompleted -= DisplaySeekCompleted;
+            p.ChapterSeekCompleted -= DisplayChapterSeekCompleted;
             p.SnapshotCompleted -= DisplaySnapshot;
             Queue.PropertyChanged -= DisplayQueueChanged;
         }
@@ -71,17 +74,21 @@ public partial class FlyleafME
         if (e.PropertyName is nameof(Player.CurTime) or nameof(Player.Duration) or nameof(Player.IsLive) or nameof(Player.CanPlay) or nameof(Player.Status) or nameof(Player.IsRecording))
             PostPlaybackFeedback(sender, p =>
             {
-                if (p.Status == Status.Opening && previousFeedbackStatus != Status.Opening)
-                { playbackDisplay.NewInput(); osd.Clear(); statusOsd.Clear(); lastFeedbackError = ""; }
-                if (p.Status is Status.Opening or Status.Stopped or Status.Failed) playbackDisplay.CancelOperations();
-                UpdatePlaybackDisplay();
                 if (p.Status != previousFeedbackStatus)
                 {
                     previousFeedbackStatus = p.Status;
-                    statusOsd.ClearStatusMessage();
-                    if (p.Status == Status.Paused) statusOsd.ShowMessage("Paused", status: true);
-                    if (p.Status == Status.Ended && !FlyleafQueueProgression.IsImageFormat(p.MainDemuxer?.Name) && !(Queue.AutoAdvance && Queue.CanNext) && !p.LoopPlayback) statusOsd.ShowMessage("Ended", status: true);
+                    if (p.Status is Status.Opening or Status.Stopped)
+                        ResetInputFeedback();
+                    else
+                    {
+                        statusOsd.ClearStatusMessage();
+                        if (p.Status is Status.Ended or Status.Failed) osd.Clear();
+                        if (p.Status == Status.Paused) statusOsd.ShowMessage("Paused", status: true);
+                        if (p.Status == Status.Ended && !FlyleafQueueProgression.IsImageFormat(p.MainDemuxer?.Name) && !(Queue.AutoAdvance && Queue.CanNext) && !p.LoopPlayback) statusOsd.ShowMessage("Ended", status: true);
+                    }
                 }
+                if (p.Status is Status.Opening or Status.Stopped or Status.Failed) playbackDisplay.CancelOperations();
+                UpdatePlaybackDisplay();
             });
         if (e.PropertyName == nameof(Player.LastError))
             PostPlaybackFeedback(sender, p =>
@@ -95,19 +102,33 @@ public partial class FlyleafME
                 else
                     ReportPlaybackError(p.LastError, p.Status == Status.Failed || !p.CanPlay);
             });
-        if (e.PropertyName is nameof(Player.LoopPlayback) or nameof(Player.ReversePlayback))
-            PostPlaybackFeedback(sender, p => osd.ShowMessage(e.PropertyName == nameof(Player.LoopPlayback) ? p.LoopPlayback ? "Repeat item on" : "Repeat item off" : p.ReversePlayback ? "Reverse playback on" : "Reverse playback off"));
+        if (e.PropertyName == nameof(Player.LoopPlayback))
+            PostPlaybackFeedback(sender, p => osd.ShowMessage(p.LoopPlayback ? "Repeat item on" : "Repeat item off"));
+        else if (e.PropertyName == nameof(Player.ReversePlayback) && sender is Player reversePlayer && reversePlayer.CanPlay)
+            Feedback(sender, () => reversePlayer.ReversePlayback ? "Reverse playback on" : "Reverse playback off", playbackOnly: true);
     }
     void DisplayActivityChanged(object? sender, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(Activity.Mode)) PostPlaybackFeedback(overlayPlayer, _ => UpdatePlaybackDisplay()); }
     void DisplayOpenInterruptionRequested(object? sender, EventArgs e)
     {
         Interlocked.Increment(ref seekFeedbackGeneration);
-        PostPlaybackFeedback(sender, _ => playbackDisplay.CancelOperations());
+        PostPlaybackFeedback(sender, _ =>
+        {
+            osd.Clear();
+            statusOsd.Clear();
+            playbackDisplay.CancelOperations();
+        });
+    }
+    void ResetInputFeedback()
+    {
+        playbackDisplay.NewInput();
+        osd.Clear();
+        statusOsd.Clear();
+        lastFeedbackError = "";
     }
     void DisplayOpening(object? sender, OpeningArgs e)
     {
         if (!e.IsSubtitles) Interlocked.Increment(ref seekFeedbackGeneration);
-        PostPlaybackFeedback(sender, _ => { if (!e.IsSubtitles) { playbackDisplay.NewInput(); osd.Clear(); statusOsd.Clear(); lastFeedbackError = ""; } UpdatePlaybackDisplay(); });
+        PostPlaybackFeedback(sender, _ => { if (!e.IsSubtitles) ResetInputFeedback(); UpdatePlaybackDisplay(); });
     }
     void DisplayBuffering(object? sender, EventArgs e) => PostPlaybackFeedback(sender, _ => playbackDisplay.SetBuffering(true));
     void DisplayBuffered(object? sender, BufferingCompletedArgs e) => PostPlaybackFeedback(sender, p => { playbackDisplay.SetBuffering(false); ReportPlaybackError(e.Error, !p.CanPlay || p.Status == Status.Failed); UpdatePlaybackDisplay(); });
@@ -121,14 +142,12 @@ public partial class FlyleafME
         long generation = Interlocked.Increment(ref seekFeedbackGeneration);
         PostPlaybackFeedback(sender, p =>
         {
-            if (generation != Volatile.Read(ref seekFeedbackGeneration) || !p.CanPlay || p.Status is Status.Opening or Status.Stopped or Status.Failed) return;
-            playbackDisplay.Seek(true, ms);
+            if (!p.CanPlay || p.Status is Status.Opening or Status.Stopped or Status.Failed) return;
+            osd.Clear();
+            statusOsd.Clear();
+            if (generation == Volatile.Read(ref seekFeedbackGeneration))
+                playbackDisplay.Seek(true, ms);
         });
-    }
-    void DisplaySeekFinished(object? sender, int ms)
-    {
-        Interlocked.Increment(ref seekFeedbackGeneration);
-        PostPlaybackFeedback(sender, _ => playbackDisplay.Seek(false, ms));
     }
     void DisplaySeekCompleted(object? sender, FlyleafSeekResult result)
     {
@@ -138,8 +157,16 @@ public partial class FlyleafME
             int ms = result.Milliseconds;
             playbackDisplay.Seek(false, ms); UpdatePlaybackDisplay();
             if (ms < 0 && !result.Cancelled) ReportPlaybackError("Seek failed.", false);
-            else if (ms >= 0 && p.Chapters?.LastOrDefault(c => c.StartTime <= ms * TimeSpan.TicksPerMillisecond && ms * TimeSpan.TicksPerMillisecond - c.StartTime < TimeSpan.TicksPerSecond / 2) is { } chapter)
-                osd.ShowMessage("Chapter · " + chapter.Title);
+        });
+    }
+    void DisplayChapterSeekCompleted(object? sender, Demuxer.Chapter chapter)
+    {
+        long generation = Volatile.Read(ref seekFeedbackGeneration);
+        PostPlaybackFeedback(sender, p =>
+        {
+            if (generation == Volatile.Read(ref seekFeedbackGeneration) && p.CanPlay && p.Status != Status.Opening &&
+                !string.IsNullOrWhiteSpace(chapter.Title) && p.Chapters?.Contains(chapter) == true)
+                osd.ShowMessage("Chapter · " + chapter.Title.Trim());
         });
     }
     void DisplayOpenCompleted(object? sender, object e)
@@ -154,9 +181,9 @@ public partial class FlyleafME
                 StreamOpenedArgs r => r.Error, ExternalStreamOpenedArgs r => r.Error, _ => null
             };
             if (!cancelled && !string.IsNullOrWhiteSpace(error)) ReportPlaybackError(error, p.Status == Status.Failed || !p.CanPlay);
-            else if (!cancelled && p.Status != Status.Opening && e is OpenAudioStreamCompletedArgs or OpenExternalAudioStreamCompletedArgs)
+            else if (!cancelled && p.CanPlay && p.Status != Status.Opening && e is OpenAudioStreamCompletedArgs or OpenExternalAudioStreamCompletedArgs)
                 osd.ShowMessage("Audio · " + StreamCaption(e));
-            else if (!cancelled && p.Status != Status.Opening && e is OpenSubtitlesStreamCompletedArgs or OpenExternalSubtitlesStreamCompletedArgs)
+            else if (!cancelled && p.CanPlay && p.Status != Status.Opening && e is OpenSubtitlesStreamCompletedArgs or OpenExternalSubtitlesStreamCompletedArgs)
                 osd.ShowMessage("Subtitles · " + StreamCaption(e));
             UpdatePlaybackDisplay();
         });

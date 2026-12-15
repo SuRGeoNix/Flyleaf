@@ -59,7 +59,7 @@ public sealed class FlyleafPlaybackStatusOverlay : Grid
         }
         Children.Add(corners); Children.Add(card);
         queueLabel.TextWrapping = TextWrapping.NoWrap; queueLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-        queueSurface.Child = queueLabel; queueSurface.MaxWidth = 480; queueSurface.Margin = new Thickness(0, 0, 0, 6); corner.Children.Add(queueSurface);
+        queueSurface.Child = queueLabel; queueSurface.Margin = new Thickness(0, 0, 0, 6); corner.Children.Add(queueSurface);
         Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular);
         clockSurface.Child = clock; clockSurface.Margin = new Thickness(0, 0, 0, 6); corner.Children.Add(clockSurface);
         recordSurface.Child = recording; recordSurface.Margin = new Thickness(0, 0, 0, 6);

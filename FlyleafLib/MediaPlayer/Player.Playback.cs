@@ -47,6 +47,12 @@ partial class Player
     public event EventHandler<FlyleafSeekResult> SeekResultCompleted;
 
     /// <summary>
+    /// Fires on the seek/playback worker after an explicit <see cref="SeekToChapter"/> request succeeds.
+    /// Handlers must not synchronously pause or stop playback.
+    /// </summary>
+    public event EventHandler<Demuxer.Chapter> ChapterSeekCompleted;
+
+    /// <summary>
     /// Plays AVS streams
     /// </summary>
     public void Play()
@@ -346,7 +352,7 @@ partial class Player
         Monitor.Pulse(seeks);
     }
 
-    private void Seek(int ms, bool forward, bool accurate, SeekMode mode = SeekMode.Default)
+    private void Seek(int ms, bool forward, bool accurate, SeekMode mode = SeekMode.Default, Demuxer.Chapter chapter = null)
     {
         bool startSeekTask;
         lock (seeks)
@@ -357,7 +363,7 @@ partial class Player
             _CurTime = curTime = ms * (long)10000;
             var version = Interlocked.Increment(ref seekRequestVersion);
             bool showDragFrame = mode == SeekMode.Drag && Video.IsOpened && !ReversePlayback;
-            latestSeekRequest = new SeekData(ms, forward, accurate, version, OpenCancellationVersion, showDragFrame);
+            latestSeekRequest = new SeekData(ms, forward, accurate, version, OpenCancellationVersion, showDragFrame, chapter);
             seeks.Clear();
             seeks.Push(latestSeekRequest);
             if (mode is SeekMode.Commit or SeekMode.InterruptingDrag || (taskPlayRuns && !showDragFrame))
@@ -577,7 +583,8 @@ class SeekData
     public long Version;
     public long OpenVersion;
     public readonly bool ShowDragFrame;
-    public SeekData(int ms, bool forward, bool accurate, long version, long openVersion, bool showDragFrame)
+    public readonly Demuxer.Chapter RequestedChapter;
+    public SeekData(int ms, bool forward, bool accurate, long version, long openVersion, bool showDragFrame, Demuxer.Chapter chapter)
     {
         this.ms = ms;
         this.forward = forward && !accurate;
@@ -585,5 +592,6 @@ class SeekData
         Version = version;
         OpenVersion = openVersion;
         ShowDragFrame = showDragFrame;
+        RequestedChapter = chapter;
     }
 }

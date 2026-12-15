@@ -88,6 +88,8 @@ public unsafe partial class Player
             Subtitles.UpdateLyrics((long)milliseconds * TimeSpan.TicksPerMillisecond);
 
         SeekResultCompleted?.Invoke(this, new(milliseconds, cancelled));
+        if (milliseconds >= 0 && request?.RequestedChapter is { } chapter)
+            ChapterSeekCompleted?.Invoke(this, chapter);
         SeekCompleted?.Invoke(this, milliseconds);
     }
 

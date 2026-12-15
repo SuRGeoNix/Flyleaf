@@ -55,7 +55,7 @@ unsafe partial class Player
 * Accurate pts required (backward/forward check)
 * Get current chapter implementation + next/prev
 */
-        Seek((int)(chapter.StartTime / 10000.0), true);
+        Seek((int)(chapter.StartTime / TimeSpan.TicksPerMillisecond), true, false, chapter: chapter);
 
     public void CopyToClipboard()
     {
