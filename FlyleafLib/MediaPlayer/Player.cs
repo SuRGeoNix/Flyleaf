@@ -610,6 +610,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
                 lock (seeks)
                 {
                     seeks.Clear();
+                    latestSeekRequest = null;
                     activeSeekCancellation?.Cancel();
                 }
 

@@ -13,7 +13,7 @@ unsafe partial class Player
     volatile bool stopScreamerVASDAudio;
     long startTicks, lastSpeedChangeTicks;
 
-    bool BufferVASD()
+    bool BufferVASD(SeekData dragSeek)
     {
         /* [Requires recoding]
          * We have three different statuses during A/V opening: Closed/Failed, Opening, Opened (Opened means filled from codec / valid format after 'analyze')
@@ -81,13 +81,17 @@ unsafe partial class Player
         {
             loops++;
 
+            // A committed position or an interrupting seek can preempt the drag frame.
+            if (dragSeek != null && !seeks.IsEmpty && IsSeekInterrupted(dragSeek))
+                return false;
+
             if (showOneFrame && vFrames.Current != null)
             {
                 ShowOneFrame();
                 showOneFrame = false;
             }
 
-            // We allo few ms to show a frame before cancelling
+            // Give the first frame a few iterations before moving to the next drag position.
             if ((!showOneFrame || loops > 8) && !seeks.IsEmpty)
                 return false;
 
@@ -212,13 +216,10 @@ unsafe partial class Player
 
         while (status == Status.Playing)
         {
+            SeekData dragSeek = null;
             // Seeks and then requiresBuffering.
             lock (seeks)
-            {
                 seeks.TryPop(out seekData);
-                if (seekData != null)
-                    seeks.Clear();
-            }
 
             if (seekData != null)
             {
@@ -256,7 +257,9 @@ unsafe partial class Player
 
                 if (!IsPlaying)
                     break;
-                if (!seeks.IsEmpty)
+                if (seekResult >= 0 && seekData.ShowDragFrame)
+                    dragSeek = seekData;
+                if (!seeks.IsEmpty && (dragSeek == null || IsSeekInterrupted(dragSeek)))
                     continue;
 
                 if (seekResult < 0 && !IsSeekCancelled(seekData))
@@ -290,7 +293,7 @@ unsafe partial class Player
 
                 OnBufferingStarted();
                 StopScreamerVASDAudio();
-                BufferVASD();
+                BufferVASD(dragSeek);
                 
                 if (!seeks.IsEmpty)
                     continue;

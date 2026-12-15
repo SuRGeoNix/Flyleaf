@@ -295,49 +295,58 @@ partial class Player
     public void ToggleSeekAccurate()
         => Config.Playback.SeekAccurate = !Config.Playback.SeekAccurate;
 
+    /// <summary>Seeks during a timeline drag using the configured seek accuracy.</summary>
+    /// <param name="ticks">The current timeline position.</param>
+    /// <param name="interrupt">Whether to interrupt the previous seek immediately.</param>
+    public void SeekDuringDrag(long ticks, bool interrupt = false)
+        => SeekToTime(ticks, interrupt ? SeekMode.InterruptingDrag : SeekMode.Drag);
+
     /// <summary>
-    /// Commits the final timeline position, in ticks. While paused, this takes priority over an earlier seek.
+    /// Commits the final timeline position, giving it priority over earlier seeks.
     /// </summary>
     /// <param name="ticks">The final timeline position.</param>
     /// <param name="alreadyRequested">Whether the control already requested this position during the same drag.</param>
     public void CommitSeek(long ticks, bool alreadyRequested = false)
     {
-        if (!alreadyRequested)
+        if (alreadyRequested)
         {
-            SeekToTime(ticks, prioritize: true);
-            return;
+            lock (seeks)
+            {
+                if (latestSeekRequest is { } latest && latest.ms == ticks / TimeSpan.TicksPerMillisecond &&
+                    !IsSeekInterrupted(latest))
+                {
+                    if (seeks.TryPeek(out var queued) && ReferenceEquals(latest, queued))
+                        PrioritizeSeek(latest.Version);
+                    return;
+                }
+            }
         }
 
-        lock (seeks)
-        {
-            if (!taskPlayRuns && canPlay && seeks.TryPeek(out var queued) &&
-                queued.ms == ticks / TimeSpan.TicksPerMillisecond && !IsSeekInterrupted(queued))
-                PrioritizePausedSeek(queued.Version);
-        }
+        SeekToTime(ticks, SeekMode.Commit);
     }
 
-    void SeekToTime(long ticks, bool prioritize = false)
+    void SeekToTime(long ticks, SeekMode mode = SeekMode.Default)
     {
         int ms = (int)(ticks / TimeSpan.TicksPerMillisecond);
         if (Config.Playback.SeekAccurate)
-            Seek(ms, false, !IsLive, prioritize);
+            Seek(ms, false, !IsLive, mode);
         else
             // Only seek forward when there is a chance to find the frame in the buffer.
             Seek(ms, Playlist.InputType != InputType.File && Video.isOpened &&
                 ticks > VideoDemuxer.CurTime &&
                 ticks < VideoDemuxer.CurTime + VideoDemuxer.BufferedDuration - TimeSpan.FromMilliseconds(300).Ticks,
-                false, prioritize);
+                false, mode);
     }
 
     // Called with seeks held. The version also covers seeks taken by the worker before it has a cancellation token.
-    void PrioritizePausedSeek(long version)
+    void PrioritizeSeek(long version)
     {
         Volatile.Write(ref prioritizedSeekVersion, version);
         activeSeekCancellation?.Cancel();
         Monitor.Pulse(seeks);
     }
 
-    private void Seek(int ms, bool forward, bool accurate, bool prioritize = false)
+    private void Seek(int ms, bool forward, bool accurate, SeekMode mode = SeekMode.Default)
     {
         bool startSeekTask;
         lock (seeks)
@@ -347,11 +356,12 @@ partial class Player
 
             _CurTime = curTime = ms * (long)10000;
             var version = Interlocked.Increment(ref seekRequestVersion);
-            seeks.Push(new SeekData(ms, forward, accurate, version, OpenCancellationVersion));
-            if (taskPlayRuns)
-                activeSeekCancellation?.Cancel();
-            else if (prioritize)
-                PrioritizePausedSeek(version);
+            bool showDragFrame = mode == SeekMode.Drag && Video.IsOpened && !ReversePlayback;
+            latestSeekRequest = new SeekData(ms, forward, accurate, version, OpenCancellationVersion, showDragFrame);
+            seeks.Clear();
+            seeks.Push(latestSeekRequest);
+            if (mode is SeekMode.Commit or SeekMode.InterruptingDrag || (taskPlayRuns && !showDragFrame))
+                PrioritizeSeek(version);
 
             startSeekTask = !taskPlayRuns && !taskSeekRuns;
             if (startSeekTask)
@@ -396,8 +406,6 @@ partial class Player
                 {
                     if (!canPlay || !seeks.TryPop(out seekData))
                         break;
-
-                    seeks.Clear();
                 }
 
                 seekExecuting = true;
@@ -559,6 +567,8 @@ public class PlaybackStoppedArgs : EventArgs
     }
 }
 
+enum SeekMode { Default, Drag, InterruptingDrag, Commit }
+
 class SeekData
 {
     public int  ms;
@@ -566,6 +576,14 @@ class SeekData
     public bool accurate;
     public long Version;
     public long OpenVersion;
-    public SeekData(int ms, bool forward, bool accurate, long version, long openVersion)
-        { this.ms = ms; this.forward = forward && !accurate; this.accurate = accurate; Version = version; OpenVersion = openVersion; }
+    public readonly bool ShowDragFrame;
+    public SeekData(int ms, bool forward, bool accurate, long version, long openVersion, bool showDragFrame)
+    {
+        this.ms = ms;
+        this.forward = forward && !accurate;
+        this.accurate = accurate;
+        Version = version;
+        OpenVersion = openVersion;
+        ShowDragFrame = showDragFrame;
+    }
 }

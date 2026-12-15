@@ -644,6 +644,7 @@
                                    Text="{Binding CurrentTimeText, RelativeSource={RelativeSource TemplatedParent}}"/>
                         <me:FlyleafSeekBar x:Name="PART_Seek" Grid.Column="1" Player="{Binding Player, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekWhileDragging="{Binding Options.SeekWhileDragging, RelativeSource={RelativeSource TemplatedParent}}"
+                            InterruptSeeksWhileDragging="{Binding Options.InterruptSeeksWhileDragging, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreview="{Binding Options.SeekPreview, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreviewInputTypes="{Binding Options.SeekPreviewInputTypes, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreviewSize="{Binding Options.SeekPreviewSize, RelativeSource={RelativeSource TemplatedParent}}"
@@ -781,6 +782,7 @@
                                    Text="{Binding CurrentTimeText, RelativeSource={RelativeSource TemplatedParent}}"/>
                         <me:FlyleafSeekBar x:Name="PART_Seek" Grid.Column="1" Player="{Binding Player, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekWhileDragging="{Binding Options.SeekWhileDragging, RelativeSource={RelativeSource TemplatedParent}}"
+                            InterruptSeeksWhileDragging="{Binding Options.InterruptSeeksWhileDragging, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreview="{Binding Options.SeekPreview, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreviewInputTypes="{Binding Options.SeekPreviewInputTypes, RelativeSource={RelativeSource TemplatedParent}}"
                             SeekPreviewSize="{Binding Options.SeekPreviewSize, RelativeSource={RelativeSource TemplatedParent}}"

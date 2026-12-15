@@ -38,6 +38,7 @@ public sealed class ApplicationSettings : FlyleafSettingsEditor
             ui.PlaybackBar.ClassicFloating = defaults.ClassicFloating;
             ui.PlaybackBar.DynamicPinned = defaults.DynamicPinned;
             ui.PlaybackBar.SeekWhileDragging = true;
+            ui.PlaybackBar.InterruptSeeksWhileDragging = defaults.InterruptSeeksWhileDragging;
             ui.PlaybackBar.SeekPreview = defaults.SeekPreview;
             ui.PlaybackBar.SeekPreviewInputTypes = defaults.SeekPreviewInputTypes;
             ui.PlaybackBar.SeekPreviewSize = defaults.SeekPreviewSize;
@@ -62,6 +63,8 @@ public sealed class ApplicationSettings : FlyleafSettingsEditor
         Choice(playbackBar, "Visibility", () => ui.PlaybackBar.Visibility, v => ui.PlaybackBar.Visibility = v,
             Enum.GetValues<FlyleafVisibilityPolicy>().Select(v => (v, v.ToString())).ToArray());
         Toggle(playbackBar, "Seek while dragging", "Seek continuously while dragging the timeline; turn off to seek once on release.", () => ui.PlaybackBar.SeekWhileDragging, v => ui.PlaybackBar.SeekWhileDragging = v);
+        Toggle(playbackBar, "Interrupt seeks while dragging", "Start the newest seek as soon as possible. The video may update less often during a drag.",
+            () => ui.PlaybackBar.InterruptSeeksWhileDragging, v => ui.PlaybackBar.InterruptSeeksWhileDragging = v);
         Choice(playbackBar, "Seek preview", () => ui.PlaybackBar.SeekPreview, v => ui.PlaybackBar.SeekPreview = v,
             [(FlyleafSeekPreviewMode.Disabled, "Time only"), (FlyleafSeekPreviewMode.Keyframe, "Keyframe"),
                 (FlyleafSeekPreviewMode.Accurate, "Accurate")]);

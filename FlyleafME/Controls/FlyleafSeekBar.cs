@@ -63,6 +63,15 @@ public class FlyleafSeekBar : FrameworkElement
         set => SetValue(SeekWhileDraggingProperty, value);
     }
 
+    public static readonly DependencyProperty InterruptSeeksWhileDraggingProperty =
+        DependencyProperty.Register(nameof(InterruptSeeksWhileDragging), typeof(bool), typeof(FlyleafSeekBar));
+
+    public bool InterruptSeeksWhileDragging
+    {
+        get => (bool)GetValue(InterruptSeeksWhileDraggingProperty);
+        set => SetValue(InterruptSeeksWhileDraggingProperty, value);
+    }
+
     public static readonly DependencyProperty SeekPreviewProperty =
         DependencyProperty.Register(nameof(SeekPreview), typeof(FlyleafSeekPreviewMode), typeof(FlyleafSeekBar),
             new FrameworkPropertyMetadata(FlyleafSeekPreviewMode.Keyframe, OnPreviewOptionChanged));
@@ -677,7 +686,7 @@ public class FlyleafSeekBar : FrameworkElement
             player.CommitSeek(target, alreadyRequested: lastSeekMilliseconds == milliseconds);
         else if (lastSeekMilliseconds != milliseconds)
         {
-            player.CurTime = target;
+            player.SeekDuringDrag(target, InterruptSeeksWhileDragging);
             lastSeekMilliseconds = milliseconds;
         }
     }

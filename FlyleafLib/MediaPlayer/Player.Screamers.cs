@@ -113,7 +113,6 @@ unsafe partial class Player
         {
             if (seeks.TryPop(out var seekData))
             {
-                seeks.Clear();
                 SeekStarted?.Invoke(this, seekData.ms);
                 requiresBuffering = true;
                 int seekResult = -1;
@@ -207,7 +206,6 @@ unsafe partial class Player
                 vFrame = null;
                 Renderer.RenderIdleStart();
 
-                seeks.Clear();
                 SeekStarted?.Invoke(this, seekData.ms);
                 int seekResult = -1;
                 try

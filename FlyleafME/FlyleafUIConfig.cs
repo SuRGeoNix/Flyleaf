@@ -83,6 +83,7 @@ public class FlyleafPlaybackBarOptions : NotifyPropertyChanged
     bool classicFloating = true;
     bool dynamicPinned = true;
     bool seekWhileDragging = true;
+    bool interruptSeeksWhileDragging;
     FlyleafSeekPreviewMode seekPreview = FlyleafSeekPreviewMode.Keyframe;
     FlyleafSeekPreviewInputTypes seekPreviewInputTypes = DefaultSeekPreviewInputTypes;
     FlyleafSeekPreviewSize seekPreviewSize = DefaultSeekPreviewSize;
@@ -104,6 +105,9 @@ public class FlyleafPlaybackBarOptions : NotifyPropertyChanged
 
     /// <summary>Seek continuously while dragging; false commits only on release.</summary>
     public bool SeekWhileDragging { get => seekWhileDragging; set => Set(ref seekWhileDragging, value); }
+
+    /// <summary>Interrupt the current seek on each timeline drag update.</summary>
+    public bool InterruptSeeksWhileDragging { get => interruptSeeksWhileDragging; set => Set(ref interruptSeeksWhileDragging, value); }
 
     /// <summary>Thumbnail accuracy on the seekbar, independent of playback seeking.</summary>
     public FlyleafSeekPreviewMode SeekPreview { get => seekPreview; set => Set(ref seekPreview, value); }
@@ -143,7 +147,8 @@ public class FlyleafPlaybackBarOptions : NotifyPropertyChanged
     public FlyleafPlaybackBarOptions Clone() => new()
     {
         Visibility = Visibility, Design = Design, Mode = Mode, Floating = Floating, ClassicFloating = ClassicFloating,
-        DynamicPinned = DynamicPinned, SeekWhileDragging = SeekWhileDragging, SeekPreview = SeekPreview,
+        DynamicPinned = DynamicPinned, SeekWhileDragging = SeekWhileDragging, InterruptSeeksWhileDragging = InterruptSeeksWhileDragging,
+        SeekPreview = SeekPreview,
         SeekPreviewInputTypes = SeekPreviewInputTypes,
         SeekPreviewSize = SeekPreviewSize, SeekPreviewPercentage = SeekPreviewPercentage,
         AutoHideDelayMilliseconds = AutoHideDelayMilliseconds

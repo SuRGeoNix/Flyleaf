@@ -10,6 +10,7 @@ public unsafe partial class Player
     long openCancellationVersion;
     long seekRequestVersion;
     long prioritizedSeekVersion;
+    SeekData latestSeekRequest; // Protected by seeks.
     CancellationTokenSource activeSeekCancellation; // Protected by seeks.
 
     long OpenCancellationVersion => Volatile.Read(ref openCancellationVersion);
@@ -58,7 +59,7 @@ public unsafe partial class Player
         using var cancellation = new CancellationTokenSource();
         lock (seeks)
         {
-            if (IsSeekInterrupted(request) || (taskPlayRuns && IsSeekSuperseded(request)))
+            if (IsSeekInterrupted(request))
                 return AVERROR_EXIT;
 
             activeSeekCancellation = cancellation;
@@ -79,7 +80,7 @@ public unsafe partial class Player
     void NotifySeekResult(int milliseconds, SeekData request)
     {
         bool cancelled = request != null && (IsSeekInterrupted(request) ||
-            ((taskPlayRuns || milliseconds < 0) && IsSeekSuperseded(request)));
+            (milliseconds < 0 && IsSeekSuperseded(request)));
         if (cancelled)
             milliseconds = -1;
 
