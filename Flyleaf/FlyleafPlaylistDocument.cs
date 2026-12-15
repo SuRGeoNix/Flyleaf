@@ -21,6 +21,8 @@ public sealed class FlyleafPlaylistEntry
     public string? Title { get; set; }
     public string? UserAgent { get; set; }
     public string? Referrer { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExcludeYtdlp { get; set; }
 }
 
 /// <summary>Text codecs only; the application supplies file/network IO and the document's base URI.</summary>
@@ -58,7 +60,12 @@ public static class FlyleafPlaylistSerializer
         else throw new FormatException("Choose a Flyleaf playlist, M3U/M3U8 or PLS file.");
         if (document.Entries == null || document.Entries.Any(entry => entry == null || string.IsNullOrWhiteSpace(entry.Input)))
             throw new FormatException("Every playlist entry must have an input.");
-        foreach (var entry in document.Entries) entry.Input = Resolve(entry.Input, baseUri);
+        bool imported = extension != NativeExtension;
+        foreach (var entry in document.Entries)
+        {
+            entry.Input = Resolve(entry.Input, baseUri);
+            if (imported) entry.ExcludeYtdlp = true;
+        }
         Validate(document);
         return document;
     }

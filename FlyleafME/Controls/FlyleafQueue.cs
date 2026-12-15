@@ -20,6 +20,7 @@ public sealed class FlyleafQueueSource : NotifyPropertyChanged
     public string Input { get; }
     public string? UserAgent { get; }
     public string? Referrer { get; }
+    public bool ExcludeYtdlp { get; }
     internal bool HasHttpOptions => UserAgent != null || Referrer != null;
     internal void ApplyHttpOptions(PlaylistItem item)
     {
@@ -39,10 +40,12 @@ public sealed class FlyleafQueueSource : NotifyPropertyChanged
     internal void Number(int value) { if (Set(ref itemNumber, value, propertyName: nameof(ItemNumber))) Raise(nameof(IndexText)); }
     public string IndexText => itemNumber <= 0 ? "" : children.Count > 0 ? $"{itemNumber}–{itemNumber + children.Count - 1}" : itemNumber.ToString();
     public ReadOnlyObservableCollection<FlyleafQueueChild> Children { get; }
-    internal FlyleafQueueSource(string input, string? userAgent = null, string? referrer = null)
+    internal FlyleafQueueSource(string input, FlyleafQueueEntry entry)
     {
         Input = input;
-        UserAgent = userAgent; Referrer = referrer;
+        UserAgent = entry.UserAgent;
+        Referrer = entry.Referrer;
+        ExcludeYtdlp = entry.ExcludeYtdlp;
         title = Uri.TryCreate(input, UriKind.Absolute, out var uri) && !uri.IsFile ? uri.Host + uri.AbsolutePath : Path.GetFileName(input);
         if (FlyleafDiscInput.DisplayTitle(input) is { } discTitle) { title = discTitle; HasCustomTitle = true; }
         if (string.IsNullOrWhiteSpace(title)) title = "Media source";
@@ -95,6 +98,7 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     FlyleafQueueChild? navigationChild;
     Request? pending, nextRequest;
     bool issuingOpen, disposed, repeat, navigationFailed;
+    Action? restoreInputOpen;
     bool autoAdvance;
     string message = "";
     long generation;
@@ -107,6 +111,8 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     internal Func<int>? SlideShowIntervalProvider;
     public long Revision => revision;
     sealed record Request(FlyleafQueueSource Source, FlyleafQueueChild? Child, bool Play, PlaylistItem? Item = null, bool Automatic = false);
+    /// <summary>Prepares the player for a queued URL open and optionally returns a callback to restore its state.</summary>
+    public Func<Player, FlyleafQueueSource, Action?>? PrepareInputOpen { get; set; }
     public ReadOnlyObservableCollection<FlyleafQueueSource> Sources { get; }
     public FlyleafQueueSource? CurrentSource => currentSource;
     public bool IsOpening => pending != null;
@@ -154,17 +160,19 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     public FlyleafQueueSource Add(FlyleafQueueEntry entry)
     {
         dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
-        var source = CreateSource(entry.Input, entry.UserAgent, entry.Referrer);
-        if (!string.IsNullOrWhiteSpace(entry.Title)) source.Title = entry.Title;
+        var source = CreateSource(entry);
         AddSource(source); Edited(); NotifyNavigation(); return source;
     }
-    static FlyleafQueueSource CreateSource(string input, string? userAgent = null, string? referrer = null)
+    static FlyleafQueueSource CreateSource(FlyleafQueueEntry entry)
     {
+        var input = entry.Input;
         ArgumentException.ThrowIfNullOrWhiteSpace(input);
         input = input.Trim();
         if (Utils.GetUrlExtention(input) == "lnk") input = Utils.GetLnkTargetPath(input) ?? input;
         if (Utils.ExtensionsSubtitles.Contains(Utils.GetUrlExtention(input))) throw new ArgumentException("Load subtitle files from the Subtitles panel.", nameof(input));
-        return new FlyleafQueueSource(input.Trim(), userAgent, referrer);
+        var source = new FlyleafQueueSource(input.Trim(), entry);
+        if (!string.IsNullOrWhiteSpace(entry.Title)) source.Title = entry.Title;
+        return source;
     }
     void AddSource(FlyleafQueueSource source)
     {
@@ -178,17 +186,19 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     public FlyleafQueueEntry[] CaptureEntries()
     {
         dispatcher.VerifyAccess();
-        return sources.Select(source => new FlyleafQueueEntry { Input = source.Input, Title = source.Title, UserAgent = source.UserAgent, Referrer = source.Referrer }).ToArray();
+        return sources.Select(source => new FlyleafQueueEntry
+        {
+            Input = source.Input,
+            Title = source.Title,
+            UserAgent = source.UserAgent,
+            Referrer = source.Referrer,
+            ExcludeYtdlp = source.ExcludeYtdlp
+        }).ToArray();
     }
     public void ApplyEntries(IEnumerable<FlyleafQueueEntry> entries, bool append = false)
     {
         dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
-        var prepared = entries.Select(entry =>
-        {
-            var source = CreateSource(entry.Input, entry.UserAgent, entry.Referrer);
-            if (!string.IsNullOrWhiteSpace(entry.Title)) source.Title = entry.Title;
-            return source;
-        }).ToArray();
+        var prepared = entries.Select(CreateSource).ToArray();
         if (!append) Clear();
         foreach (var source in prepared) AddSource(source);
         if (prepared.Length > 0) Edited();
@@ -215,7 +225,8 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     {
         generation++; pending = nextRequest = null; navigationSource = null; navigationChild = null;
         SetCurrent(null);
-        if (HasPlayer) player!.Stop();
+        try { if (HasPlayer) player!.Stop(); }
+        finally { RestoreInputOpen(); }
         Raise(nameof(IsOpening)); Raise(nameof(IsAutoAdvancing));
     }
     public void MoveBefore(IEnumerable<FlyleafQueueSource> selection, FlyleafQueueSource? before)
@@ -437,6 +448,7 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     void Complete(Request request, bool success, string? error)
     {
         if (!ReferenceEquals(pending, request)) return;
+        RestoreInputOpen();
         pending = null; Raise(nameof(IsOpening));
         if (nextRequest is { } next) { nextRequest = null; Start(next); return; }
         var retained = sources.Contains(request.Source);
@@ -467,6 +479,7 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     {
         dispatcher.VerifyAccess(); if (disposed || ReferenceEquals(player, value)) return;
         CancelProgression();
+        RestoreInputOpen();
         Observe(false); player = value; generation++; pending = nextRequest = null; navigationSource = null; navigationChild = null; SetCurrent(null); Observe(true);
         Raise(nameof(IsOpening)); Raise(nameof(IsAutoAdvancing)); Raise(nameof(HasPlayer)); NotifyNavigation();
     }
@@ -495,9 +508,19 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
         if (dispatcher.HasShutdownStarted) return;
         dispatcher.BeginInvoke(new Action(() => { if (!disposed && ReferenceEquals(sender, player)) action(); }));
     }
+    void RestoreInputOpen() => Interlocked.Exchange(ref restoreInputOpen, null)?.Invoke();
+
     void Opening(object? sender, OpeningArgs e)
     {
-        if (e.IsSubtitles || issuingOpen) return;
+        if (e.IsSubtitles || sender is not Player target || !ReferenceEquals(target, player)) return;
+        RestoreInputOpen();
+        if (issuingOpen && dispatcher.CheckAccess())
+        {
+            if (pending is { } request)
+                restoreInputOpen = PrepareInputOpen?.Invoke(target, request.Source);
+            return;
+        }
+
         var version = generation;
         Post(sender, () => { if (version != generation) return; generation++; pending = nextRequest = null; navigationSource = null; navigationChild = null; SetCurrent(null); Raise(nameof(IsOpening)); Raise(nameof(IsAutoAdvancing)); NotifyNavigation(); });
     }
@@ -506,10 +529,11 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
         if (e.IsSubtitles) return;
         var request = pending;
         if (request == null || request.Item != null) return;
-        if (!string.Equals(Utils.FixFileUrl(request.Source.Input), e.Url, StringComparison.Ordinal)) return;
+        if (e.Url != null && !string.Equals(Utils.FixFileUrl(request.Source.Input), e.Url, StringComparison.Ordinal)) return;
         Post(sender, () =>
         {
             if (!ReferenceEquals(request, pending)) return;
+            RestoreInputOpen();
             // A superseded discovery must not start a second-stage item open.
             if (nextRequest != null) { Complete(request, false, null); return; }
             if (e.Success && request.Source.HasHttpOptions)
@@ -632,6 +656,7 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     {
         dispatcher.VerifyAccess(); if (disposed) return;
         CancelProgression(); SlideShowIntervalProvider = null;
+        RestoreInputOpen();
         Observe(false); foreach (var source in sources) source.PropertyChanged -= SourceChanged;
         player = null; pending = nextRequest = null; disposed = true;
         highlightedSource?.Mark(false); highlightedSource?.UnmarkChildren(); highlightedSource = null;

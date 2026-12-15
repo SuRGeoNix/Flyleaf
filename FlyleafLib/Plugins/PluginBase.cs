@@ -20,6 +20,11 @@ public abstract class PluginBase : PluginType, IPlugin
     public bool                     Disposed        { get; protected set;} = true;
     public int                      Priority        { get; set; } = 1000;
 
+    private volatile bool isEnabled = true;
+
+    /// <summary>Controls whether this plugin instance is considered for new work. Existing inputs and sessions retain their providers.</summary>
+    public bool IsEnabled { get => isEnabled; set => isEnabled = value; }
+
     public virtual void OnLoaded() { }
     public virtual void OnInitializing() { }
     public virtual void OnInitialized() { }

@@ -186,11 +186,16 @@ public class PluginHandler
     }
     #endregion
 
+    private static bool IsEnabled(IPlugin plugin) => plugin is not PluginBase { IsEnabled: false };
+
+    private static IEnumerable<T> EnabledByPriority<T>(IEnumerable<T> plugins) where T : class, IPlugin
+        => plugins.Where(IsEnabled).OrderBy(plugin => plugin.Priority);
+
     #region Audio / Video
     public OpenResults Open()
     {
         long sessionId = OpenCounter;
-        var plugins = PluginsOpen.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsOpen.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt || sessionId != OpenCounter)
@@ -247,7 +252,7 @@ public class PluginHandler
 
     public void ScrapeItem(PlaylistItem item)
     {
-        var plugins = PluginsScrapeItem.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsScrapeItem.Values);
         foreach (var plugin in plugins)
         {
             if (Interrupt)
@@ -259,7 +264,7 @@ public class PluginHandler
 
     public PlaylistItem SuggestItem()
     {
-        var plugins = PluginsSuggestItem.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestItem.Values);
         foreach (var plugin in plugins)
         {
             if (Interrupt)
@@ -278,7 +283,7 @@ public class PluginHandler
 
     public ExternalVideoStream SuggestExternalVideo()
     {
-        var plugins = PluginsSuggestExternalVideo.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestExternalVideo.Values);
         foreach (var plugin in plugins)
         {
             if (Interrupt)
@@ -296,7 +301,7 @@ public class PluginHandler
     }
     public ExternalAudioStream SuggestExternalAudio()
     {
-        var plugins = PluginsSuggestExternalAudio.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestExternalAudio.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)
@@ -317,7 +322,7 @@ public class PluginHandler
     {
         if (streams == null || streams.Count == 0) return null;
 
-        var plugins = PluginsSuggestVideoStream.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestVideoStream.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)
@@ -351,7 +356,7 @@ public class PluginHandler
     {
         if (streams == null || streams.Count == 0) return null;
 
-        var plugins = PluginsSuggestAudioStream.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestAudioStream.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)
@@ -385,7 +390,7 @@ public class PluginHandler
     #region Subtitles
     public OpenSubtitlesResults OpenSubtitles(string url)
     {
-        var plugins = PluginsOpenSubtitles.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsOpenSubtitles.Values);
         foreach(var plugin in plugins)
         {
             var res = plugin.Open(url);
@@ -409,7 +414,7 @@ public class PluginHandler
         SubtitlesRenderTrack track = null;
         string failure = null;
         bool hasCustomRenderer = false;
-        foreach (var plugin in PluginsSubtitlesRenderers.Values.Where(plugin => plugin is not SubsRendererDefault)
+        foreach (var plugin in PluginsSubtitlesRenderers.Values.Where(plugin => IsEnabled(plugin) && plugin is not SubsRendererDefault)
             .OrderBy(plugin => plugin.Priority).ThenBy(plugin => plugin.Name, StringComparer.Ordinal))
         {
             hasCustomRenderer = true;
@@ -428,7 +433,7 @@ public class PluginHandler
             }
         }
 
-        var fallback = PluginsSubtitlesRenderers.Values.OfType<SubsRendererDefault>().FirstOrDefault();
+        var fallback = PluginsSubtitlesRenderers.Values.OfType<SubsRendererDefault>().FirstOrDefault(IsEnabled);
         return (fallback, fallback?.Open(track) ?? SubsRendererDefault.Session, failure ?? (hasCustomRenderer
             ? "No subtitle renderer plugin accepted the track." : "No external subtitle renderer plugin is loaded."));
     }
@@ -438,7 +443,7 @@ public class PluginHandler
         if (!Playlist.Selected.SearchedLocal && Config.Subtitles.SearchLocal && (Config.Subtitles.SearchLocalOnInputType == null || Config.Subtitles.SearchLocalOnInputType.Count == 0 || Config.Subtitles.SearchLocalOnInputType.Contains(Playlist.InputType)))
         {
             Log.Debug("[Subtitles] Searching Local");
-            var plugins = PluginsSearchLocalSubtitles.Values.OrderBy(x => x.Priority);
+            var plugins = EnabledByPriority(PluginsSearchLocalSubtitles.Values);
             foreach(var plugin in plugins)
             {
                 if (Interrupt)
@@ -459,7 +464,7 @@ public class PluginHandler
         if (!Playlist.Selected.SearchedOnline && Config.Subtitles.SearchOnline && (Config.Subtitles.SearchOnlineOnInputType == null || Config.Subtitles.SearchOnlineOnInputType.Count == 0 || Config.Subtitles.SearchOnlineOnInputType.Contains(Playlist.InputType)))
         {
             Log.Debug("[Subtitles] Searching Online");
-            var plugins = PluginsSearchOnlineSubtitles.Values.OrderBy(x => x.Priority);
+            var plugins = EnabledByPriority(PluginsSearchOnlineSubtitles.Values);
             foreach(var plugin in plugins)
             {
                 if (Interrupt)
@@ -475,7 +480,7 @@ public class PluginHandler
     {
         bool res = false;
 
-        var plugins = PluginsDownloadSubtitles.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsDownloadSubtitles.Values);
         foreach(var plugin in plugins)
             if (res = plugin.DownloadSubtitles(extStream))
             {
@@ -489,7 +494,7 @@ public class PluginHandler
 
     public ExternalSubtitlesStream SuggestBestExternalSubtitles()
     {
-        var plugins = PluginsSuggestBestExternalSubtitles.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestBestExternalSubtitles.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)
@@ -507,7 +512,7 @@ public class PluginHandler
         stream = null;
         extStream = null;
 
-        var plugins = PluginsSuggestSubtitles.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestSubtitles.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)
@@ -522,7 +527,7 @@ public class PluginHandler
     {
         if (streams == null || streams.Count == 0) return null;
 
-        var plugins = PluginsSuggestSubtitlesStream.Values.OrderBy(x => x.Priority);
+        var plugins = EnabledByPriority(PluginsSuggestSubtitlesStream.Values);
         foreach(var plugin in plugins)
         {
             if (Interrupt)

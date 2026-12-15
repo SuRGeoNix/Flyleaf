@@ -50,6 +50,7 @@ public partial class MainWindow
         MediaElement.PlaylistActionRequested += PlaylistActionRequested;
         MediaElement.SupportsFolderImport = true;
         MediaElement.Queue.PropertyChanged += QueueDocumentChanged;
+        MediaElement.Queue.PrepareInputOpen = PrepareQueueInputOpen;
         Closing += PlaylistClosing;
         var bindings = Player.Config.Playback.KeyBindings.Keys;
         EnsureWindowShortcut("app.newWindow", NewWindowShortcut);
@@ -104,6 +105,7 @@ public partial class MainWindow
         playlistDisposed = true; playlistLifetime.Cancel();
         MediaElement.PlaylistActionRequested -= PlaylistActionRequested;
         MediaElement.Queue.PropertyChanged -= QueueDocumentChanged;
+        MediaElement.Queue.PrepareInputOpen = null;
         Closing -= PlaylistClosing;
     }
     void QueueDocumentChanged(object? sender, PropertyChangedEventArgs e)
@@ -299,11 +301,18 @@ public partial class MainWindow
             extension = start.StartsWith('{') ? FlyleafPlaylistSerializer.NativeExtension : start.StartsWith("[playlist]", StringComparison.OrdinalIgnoreCase) ? ".pls" : ".m3u";
         }
         var hls = extension is ".m3u" or ".m3u8" && FlyleafPlaylistSerializer.IsHls(text);
-        var document = hls ? new FlyleafPlaylistDocument { Entries = [new() { Input = input }] }
+        var document = hls ? new FlyleafPlaylistDocument { Entries = [new() { Input = input, ExcludeYtdlp = true }] }
             : FlyleafPlaylistSerializer.Read(text, extension, baseUri);
         if (playlistDisposed) return;
         playlistStage = append ? "Appending playlist entries" : "Replacing queue entries";
-        MediaElement.Queue.ApplyEntries(document.Entries.Select(entry => new FlyleafQueueEntry { Input = entry.Input, Title = entry.Title, UserAgent = entry.UserAgent, Referrer = entry.Referrer }), append);
+        MediaElement.Queue.ApplyEntries(document.Entries.Select(entry => new FlyleafQueueEntry
+        {
+            Input = entry.Input,
+            Title = entry.Title,
+            UserAgent = entry.UserAgent,
+            Referrer = entry.Referrer,
+            ExcludeYtdlp = entry.ExcludeYtdlp
+        }), append);
         if (!append)
         {
             playlistName = extension == FlyleafPlaylistSerializer.NativeExtension && !string.IsNullOrWhiteSpace(document.Title)
@@ -315,11 +324,26 @@ public partial class MainWindow
         if (!append && MediaElement.Queue.Sources.FirstOrDefault() is { } first)
             MediaElement.Queue.Open(first, play: Player.Config.Playback.AutoPlay);
     }
+    static Action? PrepareQueueInputOpen(Player player, FlyleafQueueSource source)
+    {
+        if (!source.ExcludeYtdlp || !player.decoder.Plugins.TryGetValue("YTDLP", out var plugin) || !plugin.IsEnabled)
+            return null;
+
+        plugin.IsEnabled = false;
+        return () => plugin.IsEnabled = true;
+    }
+
     FlyleafPlaylistDocument CapturePlaylist(string title) => new()
     {
         Title = title,
         Entries = MediaElement.Queue.CaptureEntries().Select(entry => new FlyleafPlaylistEntry
-        { Input = entry.Input, Title = entry.Title, UserAgent = entry.UserAgent, Referrer = entry.Referrer }).ToList()
+        {
+            Input = entry.Input,
+            Title = entry.Title,
+            UserAgent = entry.UserAgent,
+            Referrer = entry.Referrer,
+            ExcludeYtdlp = entry.ExcludeYtdlp
+        }).ToList()
     };
     async Task ImportQueueFolders(bool append, string[]? folders = null, IReadOnlyList<string>? droppedInputs = null, Window? owner = null)
     {

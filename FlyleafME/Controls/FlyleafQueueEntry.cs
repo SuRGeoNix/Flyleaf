@@ -7,4 +7,5 @@ public sealed class FlyleafQueueEntry
     public string? Title { get; set; }
     public string? UserAgent { get; set; }
     public string? Referrer { get; set; }
+    public bool ExcludeYtdlp { get; set; }
 }
