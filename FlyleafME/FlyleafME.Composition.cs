@@ -63,7 +63,7 @@ public partial class FlyleafME
     {
         if ((index == 0 ? leftDock.Content : rightDock.Content) is not FlyleafPanel panel) return 0;
         var width = dockLayout.ColumnDefinitions[index].Width;
-        return Math.Clamp(width.IsAbsolute ? width.Value : panel.PreferredWidth, panel.Definition.MinimumWidth, panel.Definition.MaximumWidth);
+        return Math.Clamp(width.IsAbsolute ? width.Value : panel.WidthFor(IsFullScreen), panel.Definition.MinimumWidth, panel.Definition.MaximumWidth);
     }
     /// <summary>The shared header overlays playback, so it reserves no layout height.</summary>
     public double HeaderHeight => 0;
@@ -139,10 +139,9 @@ public partial class FlyleafME
                 var view = (FlyleafME)d;
                 view.Host.SetCurrentValue(FlyleafHost.AttachedDragMoveProperty,
                     view.IsFullScreen ? AttachedDragMoveOptions.None : view.AttachedDragMove);
-                if (view.leftDock.Content is FlyleafPanel { PinnedInFullscreen: false } ||
-                    view.rightDock.Content is FlyleafPanel { PinnedInFullscreen: false }) view.UpdateDockLayout();
                 view.Player?.Activity.RefreshFullActive();
                 view.FullScreenChanged?.Invoke(view, EventArgs.Empty);
+                view.ChangeFullscreenPanelLayout();
             }));
     public bool IsFullScreen { get => (bool)GetValue(IsFullScreenProperty); set => SetValue(IsFullScreenProperty, value); }
 
@@ -195,12 +194,12 @@ public partial class FlyleafME
         overlayHeader.SizeChanged += (_, _) =>
         {
             UpdateFullAreaPanelBounds();
-            UpdateFullscreenDockBounds();
             UpdateOSDMargin();
         };
         overlayHeader.VerticalAlignment = VerticalAlignment.Top;
         SetZIndex(overlayHeader, 10); overlayRoot.Children.Add(overlayHeader);
         InitializeFullscreenDocks();
+        overlayRoot.SizeChanged += (_, _) => UpdateOverlayPanelWidth();
         SetZIndex(overlayPanels, 20); overlayRoot.Children.Add(overlayPanels);
         overlayRoot.PreviewKeyDown += PanelEscape;
         PreviewKeyDown += PanelEscape;
@@ -214,8 +213,8 @@ public partial class FlyleafME
         if (e.OriginalSource is TextBox { Tag: FlyleafLanguageEntry { IsSuggestionOpen: true } }) return;
         if (e.Key != Key.Escape) return;
         if (overlayPanel != null) { ClosePanel(overlayPanel); e.Handled = true; }
-        else if ((leftFullscreenDock.IsKeyboardFocusWithin && leftFullscreenDock.Hide()) ||
-            (rightFullscreenDock.IsKeyboardFocusWithin && rightFullscreenDock.Hide()))
+        else if ((leftFullscreenDock.HasKeyboardFocus && leftFullscreenDock.Hide()) ||
+            (rightFullscreenDock.HasKeyboardFocus && rightFullscreenDock.Hide()))
         {
             FocusPlayback();
             e.Handled = true;
@@ -273,7 +272,6 @@ public partial class FlyleafME
         if (ReferenceEquals(overlayHeader.Content, HeaderContent)) return;
         overlayHeader.Content = HeaderContent;
         UpdateFullAreaPanelBounds();
-        UpdateFullscreenDockBounds();
         UpdateOSDMargin();
     }
 

@@ -71,12 +71,11 @@ public partial class FlyleafME
         Dispatcher.VerifyAccess();
         if (!panelDefinitions.Remove(id)) return false;
         restoredPanelPlacements.Remove(id);
-        if (panels.TryGetValue(id, out var panel))
+        if (panels.Remove(id, out var panel))
         {
             ClosePanelCore(panel, false);
             panel.Context?.Detach();
             panel.OwnerElement = null;
-            panels.Remove(id);
         }
         PanelRegistryChanged?.Invoke(this, EventArgs.Empty);
         return true;
@@ -93,6 +92,15 @@ public partial class FlyleafME
         var requestedMode = mode ?? cached?.Mode ?? placement?.Mode ?? definition.DefaultMode;
         var requestedSide = side ?? cached?.Side ?? placement?.Side ?? definition.DefaultSide;
         if (!definition.Supports(requestedMode, requestedSide)) throw new InvalidOperationException("This panel does not support that presentation or side.");
+        var result = GetOrCreatePanel(id);
+        ShowRequestedPanel(result, requestedMode, requestedSide);
+        return result;
+    }
+
+    FlyleafPanel GetOrCreatePanel(string id)
+    {
+        var definition = panelDefinitions[id];
+        restoredPanelPlacements.TryGetValue(id, out var placement);
         if (!panels.TryGetValue(id, out var panel))
         {
             var context = new FlyleafPanelContext(this, id);
@@ -106,7 +114,11 @@ public partial class FlyleafME
                     panel.Mode = placement.Mode;
                     panel.Side = placement.Side;
                     panel.PreferredWidth = placement.Width;
+                    panel.WindowedWidths = placement.WindowedWidths;
+                    panel.FullscreenWidths = placement.FullscreenWidths;
                     panel.PinnedInFullscreen = placement.PinnedInFullscreen;
+                    panel.FullscreenVisibility = placement.FullscreenVisibility;
+                    panel.WindowedOpen = placement.IsOpen;
                     var bounds = placement.FloatingBounds;
                     if (bounds != null && FloatingPanelBounds.IsValid(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
                         definition.MinimumWidth, definition.MinimumFloatingHeight))
@@ -117,7 +129,6 @@ public partial class FlyleafME
             }
             catch { context.Detach(); throw; }
         }
-        ShowPanelCore(panel, requestedMode, requestedSide, restoreDockWidth: placement != null);
         return panel;
     }
 

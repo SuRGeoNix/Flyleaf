@@ -20,7 +20,8 @@ public sealed class FlyleafPanel : Border
     public FlyleafPanelContext? Context { get; private set; }
     internal WeakReference<IInputElement>? LastEditorFocus;
     readonly Button placementButton = FlyleafPanelUI.Button("");
-    readonly ToggleButton fullscreenPin = new() { Width = 28, Height = 28, Margin = new Thickness(0, 0, 4, 0) };
+    readonly Thumb widthGrip = new() { Width = 8, Focusable = true, Visibility = Visibility.Collapsed, ToolTip = "Drag to resize panel width" };
+    FlyleafPanelSide? resizeSide;
     ContextMenu? placementMenu;
     public string Id => Definition.Id;
     public string Title => Definition.Title;
@@ -28,8 +29,12 @@ public sealed class FlyleafPanel : Border
     public FlyleafPanelSide Side { get; internal set; } = FlyleafPanelSide.Right;
     public bool IsOpen { get; internal set; }
     public bool PinnedInFullscreen { get; internal set; } = true;
+    public FlyleafFullscreenPanelVisibility? FullscreenVisibility { get; internal set; }
+    internal bool WindowedOpen { get; set; }
     public FrameworkElement Editor { get; }
     double preferredWidth;
+    internal FlyleafPanelWidths WindowedWidths { get; set; }
+    internal FlyleafPanelWidths FullscreenWidths { get; set; }
     public double PreferredWidth
     {
         get => preferredWidth;
@@ -39,6 +44,34 @@ public sealed class FlyleafPanel : Border
                 throw new ArgumentOutOfRangeException(nameof(value));
             preferredWidth = value;
         }
+    }
+
+    internal double WidthFor(bool fullscreen) =>
+        (fullscreen ? FullscreenWidths.For(Mode) : null) ?? WindowedWidths.For(Mode) ??
+        (Mode == FlyleafPanelMode.Floating ? FloatingBounds?.Width : null) ?? PreferredWidth;
+
+    internal void RememberWidth(bool fullscreen, double width)
+    {
+        width = Math.Clamp(width, Definition.MinimumWidth, Definition.MaximumWidth);
+        if (fullscreen) FullscreenWidths = FullscreenWidths.With(Mode, width);
+        else WindowedWidths = WindowedWidths.With(Mode, width);
+    }
+
+    internal void InitializeFullscreenWidth()
+    {
+        if (FullscreenWidths.For(Mode) == null) RememberWidth(true, WidthFor(false));
+    }
+
+    internal void SetResizeSide(FlyleafPanelSide? side)
+    {
+        resizeSide = side;
+        widthGrip.Visibility = side != null ? Visibility.Visible : Visibility.Collapsed;
+        DockPanel.SetDock(widthGrip, side == FlyleafPanelSide.Right ? Dock.Left : Dock.Right);
+    }
+
+    void ResizeWidth(double change)
+    {
+        if (resizeSide is { } side) OwnerElement?.ResizePanelWidth(this, side == FlyleafPanelSide.Left ? change : -change);
     }
 
     internal void AttachContext(FlyleafME owner, FlyleafPanelContext context)
@@ -68,6 +101,16 @@ public sealed class FlyleafPanel : Border
         SetResourceReference(BorderBrushProperty, "FlyleafME.BorderBrush");
         BorderThickness = new Thickness(1);
         var layout = new DockPanel();
+        widthGrip.SetResourceReference(StyleProperty, "FlyleafME.PanelResizeGripStyle");
+        AutomationProperties.SetName(widthGrip, "Resize panel width");
+        widthGrip.DragDelta += (_, e) => ResizeWidth(e.HorizontalChange);
+        widthGrip.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Left or Key.Right)) return;
+            ResizeWidth(e.Key == Key.Left ? -8 : 8);
+            e.Handled = true;
+        };
+        layout.Children.Add(widthGrip);
         var titleRow = new DockPanel();
         var close = FlyleafPanelUI.Button("×"); close.Padding = new Thickness(8, 1, 8, 1); close.MinHeight = 28; close.ToolTip = "Close panel";
         close.Click += (_, _) => OwnerElement?.ClosePanel(this);
@@ -77,18 +120,13 @@ public sealed class FlyleafPanel : Border
         placementButton.ToolTip = "Panel placement";
         DockPanel.SetDock(placementButton, Dock.Right); titleRow.Children.Add(placementButton);
         placementButton.Click += (_, _) => ShowPlacementMenu();
-        fullscreenPin.SetResourceReference(StyleProperty, "FlyleafME.OverlayIconToggleStyle");
-        fullscreenPin.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "FlyleafME.TextBrush");
-        AutomationProperties.SetName(fullscreenPin, "Keep panel docked in fullscreen");
-        fullscreenPin.Click += (_, _) => ToggleFullscreenPin();
-        DockPanel.SetDock(fullscreenPin, Dock.Right); titleRow.Children.Add(fullscreenPin);
         var caption = new TextBlock { Text = Title, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         caption.SetResourceReference(TextBlock.ForegroundProperty, "FlyleafME.TextBrush");
         titleRow.Children.Add(caption);
         titleRow.Background = System.Windows.Media.Brushes.Transparent;
         titleRow.MouseLeftButtonDown += (_, e) =>
         {
-            if (Mode == FlyleafPanelMode.Floating && FloatingWindow is { } window &&
+            if (Mode == FlyleafPanelMode.Floating && FloatingWindow is { ResizeMode: ResizeMode.CanResize } window &&
                 e.LeftButton == MouseButtonState.Pressed)
             {
                 window.DragMove();
@@ -128,22 +166,6 @@ public sealed class FlyleafPanel : Border
     internal void RefreshPresentation()
     {
         placementButton.Content = (Mode == FlyleafPanelMode.Overlay && Definition.FillOverlayArea ? "Player area" : Mode.ToString()) + " ▾";
-        fullscreenPin.Visibility = Mode == FlyleafPanelMode.Docked ? Visibility.Visible : Visibility.Collapsed;
-        fullscreenPin.IsChecked = PinnedInFullscreen;
-        fullscreenPin.Content = PinnedInFullscreen ? "\uE840" : "\uE718";
-        fullscreenPin.ToolTip = PinnedInFullscreen ? "Auto-hide in fullscreen" : "Keep docked in fullscreen";
-    }
-
-    void ToggleFullscreenPin()
-    {
-        if (OwnerElement is not { } owner) return;
-        bool pinned = fullscreenPin.IsChecked == true;
-        // A mouse click on the pin shouldn't keep an unpinned panel open through keyboard focus.
-        bool returnFocus = owner.IsFullScreen && !pinned && fullscreenPin.IsKeyboardFocused &&
-            InputManager.Current.MostRecentInputDevice is MouseDevice;
-        if (returnFocus) Keyboard.ClearFocus();
-        owner.SetPanelFullscreenPin(this, pinned);
-        if (returnFocus) owner.FocusPlayback();
     }
 
     void ShowPlacementMenu()
@@ -166,6 +188,8 @@ public sealed class FlyleafPanel : Border
         else { Add("Overlay left", FlyleafPanelMode.Overlay, FlyleafPanelSide.Left); Add("Overlay right", FlyleafPanelMode.Overlay, FlyleafPanelSide.Right); }
         Add("Dock left", FlyleafPanelMode.Docked, FlyleafPanelSide.Left); Add("Dock right", FlyleafPanelMode.Docked, FlyleafPanelSide.Right);
         Add("Floating window", FlyleafPanelMode.Floating, FlyleafPanelSide.Right);
+        if (OwnerElement is { } owner)
+            owner.AddFullscreenPanelMenu(menu, this);
         placementMenu = menu; menu.IsOpen = true;
     }
 }

@@ -102,6 +102,7 @@ public partial class FlyleafME : Grid, IHostPlayer, IDisposable
             AttachHostInput();
             RefreshAppearance();
             ObserveTextPlayer(Player);
+            ChangeFullscreenPanelLayout();
             UIConfigChanged?.Invoke(this, EventArgs.Empty);
         };
         Unloaded += (_, _) =>

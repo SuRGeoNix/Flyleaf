@@ -239,11 +239,11 @@ public partial class MainWindow
                         {
                             // Return from the Explorer drop before opening a modal dialog.
                             await System.Windows.Threading.Dispatcher.Yield();
-                            if (!playlistDisposed) await ImportQueueFolders(append: true, folders, e.Inputs, Window.GetWindow(target));
+                            if (!playlistDisposed) await ImportQueueFolders(append: true, folders, e.Inputs, Window.GetWindow(target), e.InsertBefore);
                             break;
                         }
                     }
-                    await AddQueueInputs(e.Inputs);
+                    await AddQueueInputs(e.Inputs, e.InsertBefore);
                     break;
                 case FlyleafPlaylistAction.Save: await SavePlaylist(false); break;
                 case FlyleafPlaylistAction.SaveAs: await SavePlaylist(true); break;
@@ -251,7 +251,7 @@ public partial class MainWindow
             }
         });
     }
-    async Task LoadPlaylist(string input, bool append)
+    async Task LoadPlaylist(string input, bool append, FlyleafQueueSource? before = null)
     {
         if (!append)
         {
@@ -304,15 +304,17 @@ public partial class MainWindow
         var document = hls ? new FlyleafPlaylistDocument { Entries = [new() { Input = input, ExcludeYtdlp = true }] }
             : FlyleafPlaylistSerializer.Read(text, extension, baseUri);
         if (playlistDisposed) return;
-        playlistStage = append ? "Appending playlist entries" : "Replacing queue entries";
-        MediaElement.Queue.ApplyEntries(document.Entries.Select(entry => new FlyleafQueueEntry
+        playlistStage = append ? "Adding playlist entries" : "Replacing queue entries";
+        var entries = document.Entries.Select(entry => new FlyleafQueueEntry
         {
             Input = entry.Input,
             Title = entry.Title,
             UserAgent = entry.UserAgent,
             Referrer = entry.Referrer,
             ExcludeYtdlp = entry.ExcludeYtdlp
-        }), append);
+        });
+        if (append) MediaElement.Queue.InsertEntries(entries, before);
+        else MediaElement.Queue.ApplyEntries(entries);
         if (!append)
         {
             playlistName = extension == FlyleafPlaylistSerializer.NativeExtension && !string.IsNullOrWhiteSpace(document.Title)
@@ -345,7 +347,8 @@ public partial class MainWindow
             ExcludeYtdlp = entry.ExcludeYtdlp
         }).ToList()
     };
-    async Task ImportQueueFolders(bool append, string[]? folders = null, IReadOnlyList<string>? droppedInputs = null, Window? owner = null)
+    async Task ImportQueueFolders(bool append, string[]? folders = null, IReadOnlyList<string>? droppedInputs = null,
+        Window? owner = null, FlyleafQueueSource? before = null)
     {
         if (folders == null)
         {
@@ -391,7 +394,7 @@ public partial class MainWindow
         // Explicitly dropped playlists still expand through the normal playlist loader.
         if (hasPlaylistFile)
         {
-            if (append) await AddQueueInputs(paths);
+            if (append) await AddQueueInputs(paths, before);
             else await OpenQueueInputs(paths);
             return;
         }
@@ -400,7 +403,9 @@ public partial class MainWindow
             if (!append && !await ConfirmPlaylistReplacement()) return;
             if (playlistDisposed) return;
             bool wasEmpty = MediaElement.Queue.Sources.Count == 0;
-            MediaElement.Queue.ApplyEntries(paths.Select(path => new FlyleafQueueEntry { Input = path }), append);
+            var entries = paths.Select(path => new FlyleafQueueEntry { Input = path });
+            if (append) MediaElement.Queue.InsertEntries(entries, before);
+            else MediaElement.Queue.ApplyEntries(entries);
             if (append) PlayFirstAddedQueueItem(wasEmpty);
             else
             {
@@ -421,7 +426,7 @@ public partial class MainWindow
         MediaElement.ShowOSD(message);
     }
 
-    async Task AddQueueInputs(IEnumerable<string> inputs)
+    async Task AddQueueInputs(IEnumerable<string> inputs, FlyleafQueueSource? before = null)
     {
         bool wasEmpty = MediaElement.Queue.Sources.Count == 0;
         var items = inputs.Select(input => FlyleafDiscInput.FromFolder(input) ?? input).ToArray();
@@ -430,7 +435,7 @@ public partial class MainWindow
             await LoadPlaylist(items[0], false);
             return;
         }
-        await AppendQueueInputs(items);
+        await ImportQueueInputs(items, before);
         PlayFirstAddedQueueItem(wasEmpty);
     }
 
@@ -443,13 +448,14 @@ public partial class MainWindow
             queue.Open(first);
     }
 
-    async Task AppendQueueInputs(IEnumerable<string> inputs)
+    async Task ImportQueueInputs(IEnumerable<string> inputs, FlyleafQueueSource? before = null)
     {
         foreach (var input in inputs)
         {
             if (playlistDisposed) return;
-            if (IsPlaylistInput(input)) await LoadPlaylist(input, true);
-            else if (!Utils.ExtensionsSubtitles.Contains(Utils.GetUrlExtention(input))) MediaElement.Queue.Add(input);
+            if (IsPlaylistInput(input)) await LoadPlaylist(input, true, before);
+            else if (!Utils.ExtensionsSubtitles.Contains(Utils.GetUrlExtention(input)))
+                MediaElement.Queue.InsertEntries([new FlyleafQueueEntry { Input = input }], before);
         }
     }
     async Task OpenQueueInputs(IReadOnlyList<string> inputs)
@@ -459,7 +465,7 @@ public partial class MainWindow
         if (!await ConfirmPlaylistReplacement() || playlistDisposed) return;
         MediaElement.Queue.Clear(); playlistPath = null; playlistName = "Queue";
         savedQueueRevision = MediaElement.Queue.Revision;
-        await AppendQueueInputs(inputs);
+        await ImportQueueInputs(inputs);
         if (playlistDisposed) return;
         savedQueueRevision = MediaElement.Queue.Revision;
         UpdatePlaylistStatus();

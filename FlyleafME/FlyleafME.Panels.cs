@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Shell;
 using System.Windows.Threading;
@@ -8,9 +8,9 @@ namespace Flyleaf.Controls.WPF;
 public partial class FlyleafME
 {
     public void ShowPanel(FlyleafPanel panel, FlyleafPanelMode mode = FlyleafPanelMode.Overlay,
-        FlyleafPanelSide side = FlyleafPanelSide.Right) => ShowPanelCore(panel, mode, side, restoreDockWidth: false);
+        FlyleafPanelSide side = FlyleafPanelSide.Right) => ShowRequestedPanel(panel, mode, side);
 
-    void ShowPanelCore(FlyleafPanel panel, FlyleafPanelMode mode, FlyleafPanelSide side, bool restoreDockWidth)
+    void ShowPanelCore(FlyleafPanel panel, FlyleafPanelMode mode, FlyleafPanelSide side)
     {
         Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -25,35 +25,31 @@ public partial class FlyleafME
         var ownerWindow = Window.GetWindow(this);
         if (mode == FlyleafPanelMode.Floating && ownerWindow == null)
             throw new InvalidOperationException("A floating panel requires an owner window.");
-        double otherWidth = side == FlyleafPanelSide.Left
-            ? (OccupiesDock(rightDock) && rightDock.Content != panel ? rightDock.ActualWidth : 0)
-            : (OccupiesDock(leftDock) && leftDock.Content != panel ? leftDock.ActualWidth : 0);
         if (panelDefinitions.TryGetValue(panel.Id, out var registered) && !ReferenceEquals(registered, panel.Definition))
             throw new InvalidOperationException("Panel ID is registered with a different definition.");
-        ViewportLayoutChanging?.Invoke(this, EventArgs.Empty);
+        if (!switchingPanelLayout) ViewportLayoutChanging?.Invoke(this, EventArgs.Empty);
         panelDefinitions.TryAdd(panel.Id, panel.Definition);
         panels[panel.Id] = panel;
         if (panel.Context == null || panel.Context.MediaElement == null)
             panel.AttachContext(this, new FlyleafPanelContext(this, panel.Id));
         ClosePanelCore(panel, false, updateLayout: false);
         panel.Mode = mode; panel.Side = side;
+        if (IsFullScreen && mode != FlyleafPanelMode.Floating) panel.InitializeFullscreenWidth();
         panel.RefreshPresentation();
-        if (mode == FlyleafPanelMode.Overlay && overlayPanel != null) ClosePanelCore(overlayPanel, false, updateLayout: false);
+        if (mode == FlyleafPanelMode.Overlay && overlayPanel != null) ReplaceVisiblePanel(overlayPanel);
         var dock = side == FlyleafPanelSide.Left ? leftDock : rightDock;
-        if (mode == FlyleafPanelMode.Docked && dock.Content is FlyleafPanel occupied) ClosePanelCore(occupied, false, updateLayout: false);
+        if (mode == FlyleafPanelMode.Docked && dock.Content is FlyleafPanel occupied) ReplaceVisiblePanel(occupied);
         panel.IsOpen = true;
         panel.Width = double.NaN;
         panel.Height = double.NaN;
         panel.Margin = new Thickness(0);
         panel.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.VerticalAlignment = VerticalAlignment.Stretch;
+        panel.SetResizeSide(mode == FlyleafPanelMode.Overlay && !panel.Definition.FillOverlayArea ? side : null);
         if (mode == FlyleafPanelMode.Docked)
         {
             dock.Content = panel;
-            var column = dockLayout.ColumnDefinitions[side == FlyleafPanelSide.Left ? 0 : 4];
-            double maxWidth = restoreDockWidth || IsFullScreen && !panel.PinnedInFullscreen ? panel.Definition.MaximumWidth
-                : Math.Min(panel.Definition.MaximumWidth, Math.Max(panel.Definition.MinimumWidth, ActualWidth - otherWidth - 405));
-            column.Width = new GridLength(Math.Clamp(panel.PreferredWidth, panel.Definition.MinimumWidth, maxWidth));
+            ApplyDockWidth(panel);
         }
         else if (mode == FlyleafPanelMode.Overlay)
         {
@@ -62,79 +58,97 @@ public partial class FlyleafME
                 UpdateFullAreaPanelBounds();
             else
             {
-                panel.Width = Math.Min(panel.PreferredWidth, Math.Max(180, Host.ActualWidth - 24));
                 panel.Margin = new Thickness(12, 54, 12, 120);
                 panel.HorizontalAlignment = side == FlyleafPanelSide.Left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                UpdateOverlayPanelWidth();
             }
             overlayPanels.Children.Add(panel);
             panel.ActivityHold = FlyleafPopupActivity.Hold(Player);
         }
-        else
-        {
-            var window = new Window
-            {
-                Title = panel.Title, Owner = ownerWindow, ShowInTaskbar = false,
-                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.CanResize,
-                Width = panel.PreferredWidth, Height = panel.Definition.PreferredFloatingHeight,
-                MinWidth = panel.Definition.MinimumWidth, MaxWidth = panel.Definition.MaximumWidth,
-                MinHeight = panel.Definition.MinimumFloatingHeight,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
-            };
-            WindowChrome.SetWindowChrome(window, new WindowChrome
-            {
-                CaptionHeight = 0, ResizeBorderThickness = new Thickness(6),
-                GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
-                UseAeroCaptionButtons = false
-            });
-            window.SetResourceReference(Window.BackgroundProperty, "FlyleafME.SurfaceBrush");
-            window.SetResourceReference(Window.ForegroundProperty, "FlyleafME.TextBrush");
-            window.Resources.MergedDictionaries.Add(Resources);
-            if (panel.FloatingBounds is Rect bounds && ValidFloatingBounds(bounds, window))
-            {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = bounds.Left; window.Top = bounds.Top; window.Width = bounds.Width; window.Height = bounds.Height;
-            }
-            panel.FloatingWindow = window;
-            window.Closing += (_, _) =>
-            {
-                // Capture normal bounds before WPF tears down the HWND.
-                RememberFloatingBounds(panel, window);
-            };
-            window.Closed += (_, _) =>
-            {
-                window.Content = null;
-                if (ReferenceEquals(panel.FloatingWindow, window))
-                {
-                    panel.FloatingWindow = null; panel.IsOpen = false;
-                    panel.ActivityHold?.Dispose(); panel.ActivityHold = null;
-                    FocusPlayback();
-                }
-                UpdateHostKeyBindings();
-            };
-            window.Loaded += (_, _) => FloatingPanelBounds.KeepOnScreen(window);
-            window.Activated += (_, _) => panel.ActivityHold ??= FlyleafPopupActivity.Hold(Player);
-            window.Deactivated += (_, _) => { panel.ActivityHold?.Dispose(); panel.ActivityHold = null; };
-            try { window.Show(); }
-            catch
-            {
-                // Never leave the editor parented to an unshown or failed window.
-                window.Content = null;
-                panel.FloatingWindow = null;
-                panel.IsOpen = false;
-                panel.ActivityHold?.Dispose(); panel.ActivityHold = null;
-                window.Close();
-                UpdateHostKeyBindings();
-                UpdateDockLayout();
-                throw;
-            }
-        }
+        else ShowFloatingPanel(panel, ownerWindow!);
         UpdateDockLayout();
-        if (mode == FlyleafPanelMode.Docked) FullscreenDockAt(side == FlyleafPanelSide.Left ? 0 : 4).Reveal();
         RestorePanelFocus(panel);
         UpdateHostKeyBindings();
     }
 
-    public void ClosePanel(FlyleafPanel panel) => ClosePanelCore(panel, true);
+    void ReplaceVisiblePanel(FlyleafPanel panel)
+    {
+        if (IsFullScreen && !switchingPanelLayout) panel.FullscreenVisibility = FlyleafFullscreenPanelVisibility.Hidden;
+        ClosePanelCore(panel, false, updateLayout: false);
+    }
+
+    void ShowFloatingPanel(FlyleafPanel panel, Window ownerWindow, FlyleafPanelSide? revealEdge = null)
+    {
+        var window = new Window
+        {
+            Title = panel.Title, Owner = ownerWindow, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, ResizeMode = revealEdge == null ? ResizeMode.CanResize : ResizeMode.NoResize,
+            Width = panel.WidthFor(revealEdge != null), Height = panel.Definition.PreferredFloatingHeight,
+            ShowActivated = revealEdge == null,
+            MinWidth = panel.Definition.MinimumWidth, MaxWidth = panel.Definition.MaximumWidth,
+            MinHeight = revealEdge == null ? panel.Definition.MinimumFloatingHeight : 0,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
+        };
+        WindowChrome.SetWindowChrome(window, new WindowChrome
+        {
+            CaptionHeight = 0,
+            ResizeBorderThickness = new Thickness(revealEdge == null ? 6 : 0),
+            GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false
+        });
+        window.SetResourceReference(Window.BackgroundProperty, "FlyleafME.SurfaceBrush");
+        window.SetResourceReference(Window.ForegroundProperty, "FlyleafME.TextBrush");
+        window.Resources.MergedDictionaries.Add(Resources);
+        if (revealEdge is { } edge)
+        {
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            PositionFullscreenFloatingPanel(window, panel, edge);
+        }
+        else if (panel.FloatingBounds is Rect bounds && ValidFloatingBounds(bounds, window))
+        {
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = bounds.Left; window.Top = bounds.Top; window.Height = bounds.Height;
+        }
+        panel.FloatingWindow = window;
+        window.Closing += (_, _) =>
+        {
+            // Capture normal bounds before WPF tears down the HWND.
+            RememberFloatingBounds(panel, window);
+        };
+        window.Closed += (_, _) =>
+        {
+            window.Content = null;
+            if (ReferenceEquals(panel.FloatingWindow, window))
+            {
+                panel.FloatingWindow = null;
+                ClosePanel(panel);
+            }
+            UpdateHostKeyBindings();
+        };
+        if (revealEdge == null) window.Loaded += (_, _) => FloatingPanelBounds.KeepOnScreen(window);
+        window.Activated += (_, _) => panel.ActivityHold ??= FlyleafPopupActivity.Hold(Player);
+        window.Deactivated += (_, _) => { panel.ActivityHold?.Dispose(); panel.ActivityHold = null; };
+        try { window.Show(); }
+        catch
+        {
+            // Never leave the editor parented to an unshown or failed window.
+            window.Content = null;
+            panel.FloatingWindow = null;
+            panel.IsOpen = false;
+            panel.ActivityHold?.Dispose(); panel.ActivityHold = null;
+            window.Close();
+            UpdateHostKeyBindings();
+            UpdateDockLayout();
+            throw;
+        }
+    }
+
+    public void ClosePanel(FlyleafPanel panel)
+    {
+        if (panel.OwnerElement != this) return;
+        if (IsFullScreen) panel.FullscreenVisibility = FlyleafFullscreenPanelVisibility.Hidden;
+        ClosePanelCore(panel, true);
+    }
 
     void UpdateFullAreaPanelBounds()
     {
@@ -153,8 +167,10 @@ public partial class FlyleafME
         {
             overlayPanels.Children.Remove(panel); overlayPanel = null;
         }
-        RememberDockWidth(leftDock, 0, panel);
-        RememberDockWidth(rightDock, 4, panel);
+        leftFullscreenDock.Detach(panel);
+        rightFullscreenDock.Detach(panel);
+        DetachDock(leftDock, 0, panel);
+        DetachDock(rightDock, 4, panel);
         if (panel.FloatingWindow is Window window)
         {
             RememberFloatingBounds(panel, window);
@@ -163,23 +179,50 @@ public partial class FlyleafME
             window.Close();
         }
         panel.ActivityHold?.Dispose(); panel.ActivityHold = null;
+        panel.SetResizeSide(null);
         panel.IsOpen = false;
         if (restoreFocus) FocusPlayback();
         UpdateHostKeyBindings();
         if (updateLayout) UpdateDockLayout();
     }
 
-    void RememberDockWidth(ContentControl dock, int columnIndex, FlyleafPanel panel)
+    void DetachDock(ContentControl dock, int columnIndex, FlyleafPanel panel)
     {
         if (!ReferenceEquals(dock.Content, panel)) return;
-        // Layout can temporarily hide the dock or constrain the overlaid panel.
-        // Preserve the requested dock width in either case.
-        var fullscreenDock = FullscreenDockAt(columnIndex);
-        double width = fullscreenDock.HostsDock || dock.Visibility == Visibility.Collapsed || dock.ActualWidth <= 0
-            ? RequestedDockWidthAt(columnIndex) : dock.ActualWidth;
-        panel.PreferredWidth = Math.Clamp(width, panel.Definition.MinimumWidth, panel.Definition.MaximumWidth);
-        fullscreenDock.Hide();
+        if (!switchingPanelLayout) RememberDockWidth(columnIndex, IsFullScreen);
         dock.Content = null;
+    }
+
+    void RememberDockWidth(int index, bool fullscreen)
+    {
+        if ((index == 0 ? leftDock.Content : rightDock.Content) is not FlyleafPanel panel) return;
+        double width = RequestedDockWidthAt(index);
+        if (width != panel.WidthFor(fullscreen)) panel.RememberWidth(fullscreen, width);
+    }
+
+    void ApplyDockWidth(FlyleafPanel panel) =>
+        dockLayout.ColumnDefinitions[panel.Side == FlyleafPanelSide.Left ? 0 : 4].Width = new GridLength(panel.WidthFor(IsFullScreen));
+
+    void UpdateOverlayPanelWidth()
+    {
+        if (overlayPanel is { Definition.FillOverlayArea: false } panel)
+            panel.Width = Math.Min(panel.WidthFor(IsFullScreen), OverlayWidthLimit());
+    }
+
+    double OverlayWidthLimit() => Math.Max(180, overlayRoot.ActualWidth - 24);
+
+    internal void ResizePanelWidth(FlyleafPanel panel, double change)
+    {
+        if (!panel.IsOpen || !double.IsFinite(change) || change == 0) return;
+        double available = ReferenceEquals(panel, overlayPanel) ? OverlayWidthLimit() : FullscreenWidthLimit();
+        double max = Math.Min(panel.Definition.MaximumWidth, available);
+        if (max < panel.Definition.MinimumWidth) return;
+        double current = panel.FloatingWindow?.ActualWidth ?? panel.ActualWidth;
+        double width = Math.Clamp(current + change, panel.Definition.MinimumWidth, max);
+        if (width == current) return;
+        panel.RememberWidth(IsFullScreen, width);
+        if (ReferenceEquals(panel, overlayPanel)) UpdateOverlayPanelWidth();
+        else if (IsFullScreen) UpdateFullscreenPanelWidths();
     }
 
     static bool ValidFloatingBounds(Rect bounds, Window window) => !bounds.IsEmpty &&
@@ -187,8 +230,12 @@ public partial class FlyleafME
 
     static void RememberFloatingBounds(FlyleafPanel panel, Window window)
     {
-        if (window.IsLoaded && ValidFloatingBounds(window.RestoreBounds, window))
+        if (window.ResizeMode == ResizeMode.CanResize && window.IsLoaded && ValidFloatingBounds(window.RestoreBounds, window))
+        {
+            if (window.RestoreBounds.Width != panel.WidthFor(false))
+                panel.RememberWidth(false, window.RestoreBounds.Width);
             panel.FloatingBounds = window.RestoreBounds;
+        }
     }
 
     void CloseAllPanels()
@@ -206,12 +253,11 @@ public partial class FlyleafME
         var columns = dockLayout.ColumnDefinitions;
         bool fullArea = overlayPanel?.Definition.FillOverlayArea == true;
         playbackDisplay.SetObscured(overlayPanel != null);
-        leftFullscreenDock.UpdateHost(IsFullScreen, fullArea);
-        rightFullscreenDock.UpdateHost(IsFullScreen, fullArea);
+        UpdateFullscreenEdges(fullArea);
         if (leftDock.Content == null) { columns[0].MinWidth = 0; columns[0].Width = new GridLength(0); }
         if (rightDock.Content == null) { columns[4].MinWidth = 0; columns[4].Width = new GridLength(0); }
-        if (!leftFullscreenDock.HostsDock) leftDock.Visibility = fullArea ? Visibility.Collapsed : Visibility.Visible;
-        if (!rightFullscreenDock.HostsDock) rightDock.Visibility = fullArea ? Visibility.Collapsed : Visibility.Visible;
+        leftDock.Visibility = fullArea ? Visibility.Collapsed : Visibility.Visible;
+        rightDock.Visibility = fullArea ? Visibility.Collapsed : Visibility.Visible;
         bool leftVisible = !fullArea && OccupiesDock(leftDock), rightVisible = !fullArea && OccupiesDock(rightDock);
         columns[1].Width = new GridLength(leftVisible ? leftSplitter.Width : 0);
         columns[3].Width = new GridLength(rightVisible ? rightSplitter.Width : 0);
@@ -244,7 +290,7 @@ public partial class FlyleafME
         foreach (int index in new[] { 0, 4 })
         {
             var column = dockLayout.ColumnDefinitions[index];
-            if (HasFullAreaPanel || FullscreenDockAt(index).HostsDock)
+            if (HasFullAreaPanel)
             {
                 column.MinWidth = 0;
                 column.MaxWidth = 0;

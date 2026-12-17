@@ -161,7 +161,7 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
     {
         dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
         var source = CreateSource(entry);
-        AddSource(source); Edited(); NotifyNavigation(); return source;
+        InsertSource(sources.Count, source); Edited(); NotifyNavigation(); return source;
     }
     static FlyleafQueueSource CreateSource(FlyleafQueueEntry entry)
     {
@@ -174,9 +174,9 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
         if (!string.IsNullOrWhiteSpace(entry.Title)) source.Title = entry.Title;
         return source;
     }
-    void AddSource(FlyleafQueueSource source)
+    void InsertSource(int index, FlyleafQueueSource source)
     {
-        source.PropertyChanged += SourceChanged; sources.Add(source);
+        source.PropertyChanged += SourceChanged; sources.Insert(index, source);
     }
     void SourceChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -200,7 +200,19 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
         dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
         var prepared = entries.Select(CreateSource).ToArray();
         if (!append) Clear();
-        foreach (var source in prepared) AddSource(source);
+        InsertSources(prepared, null);
+    }
+    /// <summary>Inserts entries in order before an existing source. A null or removed source appends.</summary>
+    public void InsertEntries(IEnumerable<FlyleafQueueEntry> entries, FlyleafQueueSource? before)
+    {
+        dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
+        InsertSources(entries.Select(CreateSource).ToArray(), before);
+    }
+    void InsertSources(FlyleafQueueSource[] prepared, FlyleafQueueSource? before)
+    {
+        int index = before == null ? sources.Count : sources.IndexOf(before);
+        if (index < 0) index = sources.Count;
+        foreach (var source in prepared) InsertSource(index++, source);
         if (prepared.Length > 0) Edited();
         NotifyNavigation();
     }
@@ -239,7 +251,9 @@ public sealed class FlyleafQueue : NotifyPropertyChanged, IDisposable
         var index = before == null ? arranged.Count : arranged.IndexOf(before);
         if (index < 0) return;
         arranged.InsertRange(index, moving);
-        for (int i = 0; i < arranged.Count; i++) sources.Move(sources.IndexOf(arranged[i]), i);
+        if (arranged.SequenceEqual(sources)) return;
+        for (int i = 0; i < arranged.Count; i++)
+            if (!ReferenceEquals(sources[i], arranged[i])) sources.Move(sources.IndexOf(arranged[i]), i);
         Edited(); NotifyNavigation();
     }
     public void Move(FlyleafQueueSource source, int offset)

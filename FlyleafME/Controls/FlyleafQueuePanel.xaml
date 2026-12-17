@@ -122,7 +122,8 @@
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
                  SelectionChanged="Items_SelectionChanged" ContextMenuOpening="Items_ContextMenuOpening"
                  PreviewKeyDown="Items_KeyDown" PreviewMouseLeftButtonDown="Items_MouseDown"
-                 PreviewMouseMove="Items_MouseMove" DragOver="Items_DragOver" Drop="Items_Drop">
+                 PreviewMouseMove="Items_MouseMove" DragEnter="Items_DragOver" DragOver="Items_DragOver"
+                 DragLeave="Items_DragLeave" Drop="Items_Drop">
             <ListBox.ContextMenu>
                 <ContextMenu Opened="QueueMenu_Opened" Closed="QueueMenu_Closed"/>
             </ListBox.ContextMenu>
@@ -146,6 +147,16 @@
         </ListBox>
         <TextBlock x:Name="NoSearchResults" Grid.Row="2" Text="No matching items" Visibility="Collapsed" IsHitTestVisible="False"
                    HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource FlyleafME.SecondaryTextBrush}"/>
+        <Canvas Grid.Row="2" IsHitTestVisible="False" ClipToBounds="True">
+            <Border x:Name="DropLine" Height="3" CornerRadius="1.5" Visibility="Collapsed" SnapsToDevicePixels="True"
+                    Background="{DynamicResource FlyleafME.AccentForegroundBrush}"/>
+        </Canvas>
+        <Border x:Name="DropTargetLabel" Grid.Row="2" IsHitTestVisible="False" Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4" Padding="7,3"
+                CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource FlyleafME.AccentForegroundBrush}"
+                Background="{DynamicResource FlyleafME.RaisedSurfaceBrush}">
+            <TextBlock x:Name="DropTargetText" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FlyleafME.TextBrush}"/>
+        </Border>
         <Grid Grid.Row="3" Margin="3,8,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="{Binding ItemCountText}" Foreground="{DynamicResource FlyleafME.SecondaryTextBrush}" TextTrimming="CharacterEllipsis"

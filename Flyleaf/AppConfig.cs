@@ -92,7 +92,11 @@ public class WindowOptions : NotifyPropertyChanged
                 Width = before == null || panel.Width != before.Width ? panel.Width : shared.Width,
                 FloatingBounds = before == null || panel.FloatingBounds != before.FloatingBounds ? panel.FloatingBounds : shared.FloatingBounds,
                 PinnedInFullscreen = before == null || panel.PinnedInFullscreen != before.PinnedInFullscreen
-                    ? panel.PinnedInFullscreen : shared.PinnedInFullscreen
+                    ? panel.PinnedInFullscreen : shared.PinnedInFullscreen,
+                FullscreenVisibility = before == null || panel.FullscreenVisibility != before.FullscreenVisibility
+                    ? panel.FullscreenVisibility : shared.FullscreenVisibility,
+                WindowedWidths = MergeWidths(before?.WindowedWidths, panel.WindowedWidths, shared.WindowedWidths),
+                FullscreenWidths = MergeWidths(before?.FullscreenWidths, panel.FullscreenWidths, shared.FullscreenWidths)
             };
             changed = true;
         }
@@ -117,6 +121,12 @@ public class WindowOptions : NotifyPropertyChanged
 
         if (changed) PanelLayout = saved.Values.ToArray();
     }
+
+    static FlyleafPanelWidths MergeWidths(FlyleafPanelWidths? before, FlyleafPanelWidths current, FlyleafPanelWidths shared) =>
+        before is not { } previous ? current : new(
+            current.Docked != previous.Docked ? current.Docked : shared.Docked,
+            current.Overlay != previous.Overlay ? current.Overlay : shared.Overlay,
+            current.Floating != previous.Floating ? current.Floating : shared.Floating);
 
     static double? ValidateCoordinate(double? value)
     {

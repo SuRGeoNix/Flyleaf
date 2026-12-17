@@ -37,6 +37,7 @@ public partial class FlyleafQueuePanel : UserControl
     }
     void Detach()
     {
+        ClearDropIndicator();
         if (observedContext != null) observedContext.PropertyChanged -= ContextChanged;
         observedContext = null;
         if (Items.ContextMenu.IsOpen) Items.ContextMenu.IsOpen = false;
@@ -74,6 +75,7 @@ public partial class FlyleafQueuePanel : UserControl
 
     void RefreshRows()
     {
+        ClearDropIndicator();
         SortQueueButton.IsEnabled = queue?.Sources.Count >= 2;
         var desired = new List<object>();
         int matches = 0;
@@ -175,30 +177,127 @@ public partial class FlyleafQueuePanel : UserControl
         var moving = Items.SelectedItems.OfType<FlyleafQueueSource>().ToArray();
         if (!moving.Contains(dragSource)) moving = [dragSource];
         dragSource = null; deferredSelection = false;
-        DragDrop.DoDragDrop(Items, new DataObject(typeof(FlyleafQueueSource[]), moving), DragDropEffects.Move);
+        try { DragDrop.DoDragDrop(Items, new DataObject(typeof(FlyleafQueueSource[]), moving), DragDropEffects.Move); }
+        finally { ClearDropIndicator(); }
     }
+
+    readonly record struct DropPosition(FlyleafQueueSource? Before, object? Anchor, bool After = false);
+
+    DragDropEffects GetDropEffect(DragEventArgs e, out FlyleafQueueSource[]? moving)
+    {
+        moving = null;
+        if (queue == null) return DragDropEffects.None;
+        if (e.Data.GetDataPresent(typeof(FlyleafQueueSource[])))
+        {
+            if (IsSearching || (e.AllowedEffects & DragDropEffects.Move) == 0 ||
+                e.Data.GetData(typeof(FlyleafQueueSource[])) is not FlyleafQueueSource[] { Length: > 0 } selection ||
+                selection.Any(source => !queue.Sources.Contains(source))) return DragDropEffects.None;
+            moving = selection;
+            return DragDropEffects.Move;
+        }
+        return (e.AllowedEffects & DragDropEffects.Copy) != 0 &&
+            (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Text))
+            ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    ListBoxItem? GetDropRow(DragEventArgs e) => e.OriginalSource is DependencyObject original
+        ? ItemsControl.ContainerFromElement(Items, original) as ListBoxItem : null;
+
+    DropPosition GetDropPosition(DragEventArgs e, ListBoxItem? row, bool reorder)
+    {
+        if (IsSearching || row == null) return default;
+        var source = row.DataContext as FlyleafQueueSource ?? (row.DataContext as FlyleafQueueChild)?.Source;
+        if (source == null) return default;
+
+        var lastRow = LastRowOf(source);
+        var height = row.ActualHeight;
+        var y = e.GetPosition(row).Y;
+        // A drop from outside the queue needs to aim at the edge of a source.
+        // Reordering still uses the nearer edge of the hovered row.
+        var edge = reorder ? height / 2 : Math.Min(6, height / 2);
+        if (y <= edge && (reorder || ReferenceEquals(row.DataContext, source)))
+            return new(source, source);
+        if (y < height - edge || !reorder && !ReferenceEquals(row.DataContext, lastRow))
+            return default;
+
+        var sources = queue!.Sources;
+        var index = sources.IndexOf(source) + 1;
+        return new(index < sources.Count ? sources[index] : null, lastRow, After: true);
+    }
+
+    object LastRowOf(FlyleafQueueSource source) =>
+        source.Children.Count == 0 || collapsed.Contains(source) ? source : source.Children[^1];
+
+    void ShowDropIndicator(DropPosition position)
+    {
+        var anchor = position.Anchor ?? (!IsSearching && rows.Count > 0 ? rows[^1] : null);
+        if (anchor != null && Items.ItemContainerGenerator.ContainerFromItem(anchor) is ListBoxItem row)
+        {
+            var origin = row.TranslatePoint(new Point(), Items);
+            var y = origin.Y + (position.After || position.Anchor == null ? row.ActualHeight : 0);
+            var viewport = Ancestor<ScrollContentPresenter>(row);
+            var top = viewport?.TranslatePoint(new Point(), Items).Y ?? 0;
+            var bottom = top + (viewport?.ActualHeight ?? Items.ActualHeight);
+            if (y >= top && y <= bottom && bottom - top >= DropLine.Height)
+            {
+                PlaceDropLine(origin.X, Math.Clamp(y - DropLine.Height / 2, top, bottom - DropLine.Height), row.ActualWidth);
+                return;
+            }
+        }
+        else if (queue?.Sources.Count == 0)
+        {
+            PlaceDropLine(0, 0, Items.ActualWidth);
+            return;
+        }
+
+        DropLine.Visibility = Visibility.Collapsed;
+        DropTargetText.Text = position.Before == null ? "Drop at end" : $"Drop before {position.Before.Title}";
+        DropTargetLabel.Visibility = Visibility.Visible;
+    }
+
+    void PlaceDropLine(double x, double y, double width)
+    {
+        Canvas.SetLeft(DropLine, x);
+        Canvas.SetTop(DropLine, y);
+        DropLine.Width = width;
+        DropTargetLabel.Visibility = Visibility.Collapsed;
+        DropLine.Visibility = Visibility.Visible;
+    }
+
+    void ClearDropIndicator()
+    {
+        DropLine.Visibility = Visibility.Collapsed;
+        DropTargetLabel.Visibility = Visibility.Collapsed;
+    }
+
     void Items_DragOver(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(typeof(FlyleafQueueSource[])))
-            e.Effects = !IsSearching && e.Data.GetData(typeof(FlyleafQueueSource[])) is FlyleafQueueSource[] moving && moving.All(s => queue?.Sources.Contains(s) == true) ? DragDropEffects.Move : DragDropEffects.None;
-        else e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
-        if (e.OriginalSource is DependencyObject original && Ancestor<ListBoxItem>(original) is { } row) row.BringIntoView();
+        e.Effects = GetDropEffect(e, out var moving);
+        if (e.Effects == DragDropEffects.None) ClearDropIndicator();
+        else
+        {
+            var row = GetDropRow(e);
+            row?.BringIntoView();
+            ShowDropIndicator(GetDropPosition(e, row, moving != null));
+        }
         e.Handled = true;
     }
+
+    void Items_DragLeave(object sender, DragEventArgs e) => ClearDropIndicator();
+
     void Items_Drop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (e.Data.GetData(typeof(FlyleafQueueSource[])) is FlyleafQueueSource[] moving)
+        ClearDropIndicator();
+        e.Effects = GetDropEffect(e, out var moving);
+        if (e.Effects == DragDropEffects.None || queue is not { } target) return;
+
+        var (before, _, _) = GetDropPosition(e, GetDropRow(e), moving != null);
+        if (moving != null)
         {
-            if (IsSearching || queue == null || moving.Any(s => !queue.Sources.Contains(s))) return;
-            var row = e.OriginalSource is DependencyObject original ? Ancestor<ListBoxItem>(original) : null;
-            var before = row?.DataContext is FlyleafQueueChild child ? child.Source : row?.DataContext as FlyleafQueueSource;
-            if (before != null && row != null && e.GetPosition(row).Y > row.ActualHeight / 2)
-            {
-                var index = queue.Sources.IndexOf(before);
-                before = index + 1 < queue.Sources.Count ? queue.Sources[index + 1] : null;
-            }
-            queue.MoveBefore(moving, before);
+            if (before != null && moving.Contains(before))
+                before = target.Sources.Skip(target.Sources.IndexOf(before)).FirstOrDefault(source => !moving.Contains(source));
+            target.MoveBefore(moving, before);
         }
         else if (Context?.MediaElement is { } view)
         {
@@ -208,8 +307,10 @@ public partial class FlyleafQueuePanel : UserControl
             if (inputs == null) return;
             if (view.HasPlaylistActionHandler)
                 view.RequestPlaylistAction(new FlyleafPlaylistActionEventArgs(FlyleafPlaylistAction.AddInputs, inputs)
-                { FileDropTarget = files == null ? null : this });
-            else foreach (var value in inputs) queue?.Add(value);
+                { FileDropTarget = files == null ? null : this, InsertBefore = before });
+            else
+                target.InsertEntries(inputs.Where(value => !Utils.ExtensionsSubtitles.Contains(Utils.GetUrlExtention(value)))
+                    .Select(value => new FlyleafQueueEntry { Input = value }), before);
         }
     }
     void Sort_Click(object sender, RoutedEventArgs e) => OpenToolbarMenu(CreateSortMenu());

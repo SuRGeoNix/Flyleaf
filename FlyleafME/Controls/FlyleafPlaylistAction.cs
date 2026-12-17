@@ -7,4 +7,6 @@ public sealed class FlyleafPlaylistActionEventArgs(FlyleafPlaylistAction action,
     public IReadOnlyList<string> Inputs { get; } = inputs ?? [];
     /// <summary>The queue control that received a file drop, when applicable.</summary>
     public System.Windows.FrameworkElement? FileDropTarget { get; internal init; }
+    /// <summary>The queue source to insert dropped inputs before. A null value appends.</summary>
+    public FlyleafQueueSource? InsertBefore { get; internal init; }
 }

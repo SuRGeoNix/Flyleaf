@@ -107,6 +107,7 @@ public partial class FlyleafME
         bool changed = osdBarVisible != bar;
         osdHeaderVisible = header; osdBarVisible = bar;
         var insets = new Thickness(12, (header ? overlayHeader.ActualHeight : 0) + 12, 12, (bar ? osdPlaybackBar!.ActualHeight : 0) + 12);
+        UpdateFullscreenDockBounds();
         playbackDisplay.SetInsets(insets);
         debugOverlay.Margin = insets;
         UpdateSubtitleBarObservation();

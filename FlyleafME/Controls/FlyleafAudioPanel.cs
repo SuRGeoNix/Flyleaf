@@ -22,6 +22,7 @@ public sealed class FlyleafAudioPanel : StackPanel
     readonly CheckBox enabled = new() { Content = "Enable audio" };
     readonly CheckBox mute = new() { Content = "Mute" };
     readonly Button capture = Button("Choose capture device  ▾");
+    readonly Border captureSection;
     readonly Button track = Button("No audio track");
     readonly Button device = Button("Default output");
     readonly Button load = Button("Load audio file…");
@@ -44,7 +45,9 @@ public sealed class FlyleafAudioPanel : StackPanel
         Children.Add(enabled);
         load.Margin = new Thickness(0, 10, 0, 0);
         Children.Add(Section("Track", track, details, load, feedback));
-        Children.Add(Section("Capture input", capture));
+        captureSection = Section("Capture input", capture);
+        captureSection.Visibility = Visibility.Collapsed;
+        Children.Add(captureSection);
         Children.Add(Section("Output", device));
         (synchronization, refreshDelay) = DelaySection("audio", () => player?.Audio.Delay ?? 0,
             ticks => { if (player != null) player.Audio.Delay = ticks; },
@@ -122,6 +125,7 @@ public sealed class FlyleafAudioPanel : StackPanel
             volume.SetBinding(RangeBase.ValueProperty, new Binding("Volume") { Source = player.Audio, Mode = BindingMode.TwoWay });
         }
         feedback.Text = "";
+        captureSection.Visibility = FlyleafCaptureDeviceMenus.HasDevices(video: false) ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
     }
 

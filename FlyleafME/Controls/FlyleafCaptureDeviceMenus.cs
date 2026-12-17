@@ -1,4 +1,5 @@
 ﻿using System.Windows.Controls;
+using Vortice.MediaFoundation;
 using static Flyleaf.Controls.WPF.FlyleafMenuItems;
 
 namespace Flyleaf.Controls.WPF;
@@ -6,6 +7,25 @@ namespace Flyleaf.Controls.WPF;
 /// <summary>Shared capture input choices using FlyleafLib's device enumeration and format URLs.</summary>
 internal static class FlyleafCaptureDeviceMenus
 {
+    internal static bool HasDevices(bool video)
+    {
+        if (!Engine.IsLoaded || !video && Engine.Config.DisableAudio) return false;
+
+        try
+        {
+            // Check for device activations without opening capture sources to read their formats.
+            using var devices = video ? MediaFactory.MFEnumVideoDeviceSources() : MediaFactory.MFEnumAudioDeviceSources();
+            bool found = false;
+            foreach (var device in devices)
+            {
+                found = true;
+                device.Dispose();
+            }
+            return found;
+        }
+        catch (Exception) { return false; }
+    }
+
     internal static void Populate(ItemsControl menu, bool video, Func<bool> canOpen, Action<string> open)
     {
         menu.Items.Clear();

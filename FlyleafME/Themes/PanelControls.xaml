@@ -1,12 +1,10 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Style x:Key="FlyleafME.DockSplitterStyle" TargetType="GridSplitter">
+    <Style x:Key="FlyleafME.PanelResizeGripStyle" TargetType="Thumb">
         <Setter Property="Cursor" Value="SizeWE"/>
         <Setter Property="Background" Value="{DynamicResource FlyleafME.SurfaceBrush}"/>
-        <Setter Property="ResizeDirection" Value="Columns"/>
-        <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
         <Setter Property="Template"><Setter.Value>
-            <ControlTemplate TargetType="GridSplitter">
+            <ControlTemplate TargetType="Thumb">
                 <Grid x:Name="Surface" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
                     <Border x:Name="Rule" Width="1" HorizontalAlignment="Center" Background="{DynamicResource FlyleafME.BorderBrush}"/>
                     <Border x:Name="Grip" Width="3" Height="32" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -31,6 +29,10 @@
                 </ControlTemplate.Triggers>
             </ControlTemplate>
         </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="FlyleafME.DockSplitterStyle" TargetType="GridSplitter" BasedOn="{StaticResource FlyleafME.PanelResizeGripStyle}">
+        <Setter Property="ResizeDirection" Value="Columns"/>
+        <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
     </Style>
     <Style x:Key="FlyleafME.RangeHandleStyle" TargetType="Thumb">
         <Setter Property="Template"><Setter.Value>
