@@ -8,8 +8,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>FlyleafME</PackageId>
-    <FlyleafLibPackageVersionRange>[3.12.9,4.0.0)</FlyleafLibPackageVersionRange>
-    <Version>2.0.0-preview.10</Version>
+    <FlyleafLibPackageVersionRange>[3.12.10,4.0.0)</FlyleafLibPackageVersionRange>
+    <Version>2.0.0-preview.11</Version>
     <Authors>SuRGeoNix</Authors>
     <Copyright>SuRGeoNix © 2026</Copyright>
     <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -19,15 +19,15 @@
     <PackageTags>flyleaf flyleaflib flyleafme video audio wpf media player element control</PackageTags>
     <Description>A customizable WPF media player control powered by FlyleafLib, with built-in playback controls, a media queue, and dockable panels.</Description>
 	<PackageReleaseNotes>
-		- Load LRC lyrics from the Subtitles panel during audio playback and highlight the active word or syllable in Enhanced LRC
-		- Add a maximum line width setting for basic text and SubRip subtitles, defaulting to 80% of the selected subtitle area
-		- Default on-screen display text to 12 DIP at a playback width of 960 DIP and enable scaling with the playback view by default
-		- Clarify the controls for action confirmations, playback status, and errors, remove fullscreen and windowed notifications, and give errors a single close button
-		- Default seek thumbnail sizing to Auto, selecting Small, Medium, or Large from three equal bands between the minimum window height and the monitor height
-		- Keep custom percentage-based seek thumbnail sizes within the Small and Large preset bounds
-		- Add a live NVIDIA VSR selector in Video > Picture with Off, Auto, and Quality 1–4 when Super resolution is enabled and NVIDIA VSR is available
-		- Apply NVIDIA VSR selections immediately and reflect external mode changes while Picture is visible
-		- Expose experimental Allow higher bit depths and Allow RGB options in Video settings
+		- Improve scrubbing in the Classic and Modern playback bars and add the opt-in InterruptSeeksWhileDragging option
+		- Show chapter titles after explicit chapter jumps and clear stale playback messages on seeks, input changes, playback end, and cancellation
+		- Let the current-item title use up to half the playback viewport in windowed and fullscreen modes, with an ellipsis for longer titles
+		- Show an insertion line when reordering the queue or dropping media into it, and append when no insertion point is available
+		- Add a per-entry YTDLP bypass flag and a queue hook that lets hosts skip YTDLP for direct streams and restore plugin state after opening
+		- Remember panel visibility separately for windowed and fullscreen modes, with one fullscreen auto-hide panel per edge
+		- Add resize handles for side overlays and fullscreen edge panels, and remember widths separately by layout and window mode
+		- Keep fullscreen edge panels clear of the title and playback bars and preserve windowed bounds for floating panels
+		- Show NVIDIA VSR controls across the Video tabs when available, align video track and processor details, and hide empty capture sections
 	</PackageReleaseNotes>
   </PropertyGroup>
 
