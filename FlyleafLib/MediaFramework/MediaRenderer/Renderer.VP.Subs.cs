@@ -12,6 +12,7 @@ namespace FlyleafLib.MediaFramework.MediaRenderer;
 public unsafe partial class Renderer
 {
     const int SubtitleColorSlot = 4;
+    const string SdrSubtitleShader = "subtitle-sdr";
     const string HdrSubtitleShader = "subtitle-scRGB";
 
     readonly object lockSubtitleOverlay = new();
@@ -33,13 +34,16 @@ public unsafe partial class Renderer
     public float? SubtitleWhiteNits => SwapChain.ActiveColorSpace == ColorSpaceType.RgbFullG10NoneP709 && hdrSubtitleBuffer != null
         ? (float.IsFinite(autoSDRPeakNits) && autoSDRPeakNits > 0 ? autoSDRPeakNits : 203.0f) : null;
 
-    void SetupHdrSubtitles()
+    void SetupSubtitleShaders()
     {
-        using var shader = ShaderCompiler.Compile(ShaderCompiler.PS_SUBTITLES_SCRGB);
-        if (shader == null)
+        using (var sdrShader = ShaderCompiler.Compile(ShaderCompiler.PS_SUBTITLES_SDR))
+            psShader[SdrSubtitleShader] = device.CreatePixelShader(sdrShader);
+
+        using var hdrShader = ShaderCompiler.Compile(ShaderCompiler.PS_SUBTITLES_SCRGB);
+        if (hdrShader == null)
             return;
 
-        psShader[HdrSubtitleShader] = device.CreatePixelShader(shader);
+        psShader[HdrSubtitleShader] = device.CreatePixelShader(hdrShader);
         hdrSubtitleBuffer = device.CreateBuffer(new BufferDescription
         {
             BindFlags = BindFlags.ConstantBuffer, Usage = ResourceUsage.Default, ByteWidth = (uint)sizeof(Vector4)
@@ -148,7 +152,7 @@ public unsafe partial class Renderer
         context.OMSetBlendState(blendStateAlpha);
         if (SubtitleWhiteNits is not float whiteNits)
         {
-            context.PSSetShader(psShader["rgba"]);
+            context.PSSetShader(psShader[SdrSubtitleShader]);
             return;
         }
 

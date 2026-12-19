@@ -2,6 +2,17 @@ namespace FlyleafLib.MediaFramework.MediaRenderer;
 
 internal static partial class ShaderCompiler
 {
+    internal static ReadOnlySpan<byte> PS_SUBTITLES_SDR => """
+Texture2D Subtitle : register(t0);
+SamplerState PointSampler : register(s0);
+
+float4 main(float4 position : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET
+{
+    // The blend state applies alpha to the subtitle RGB during composition.
+    return Subtitle.Sample(PointSampler, uv);
+}
+"""u8;
+
     internal static ReadOnlySpan<byte> PS_SUBTITLES_SCRGB => """
 Texture2D Subtitle : register(t0);
 SamplerState PointSampler : register(s0);

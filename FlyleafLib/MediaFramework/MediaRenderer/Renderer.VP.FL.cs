@@ -293,8 +293,7 @@ public unsafe partial class Renderer
         
         // Subtitle RGB has straight alpha and the swap chain is premultiplied.
         blendStateAlpha = device.CreateBlendState(blendDesc);
-        psShader["rgba"]= ShaderCompiler.CompilePS(device, "rgba", "color = float4(Texture1.Sample(Sampler, input.Texture).rgba);");
-        SetupHdrSubtitles();
+        SetupSubtitleShaders();
 
         iccTxt          = device.CreateTexture2D(Format.R16G16B16A16_UNorm, 33 * 33, 33);
         iccSrv          = device.CreateShaderResourceView(iccTxt);
