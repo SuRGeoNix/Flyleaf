@@ -51,6 +51,8 @@ public class PluginHandler
                                     PluginsDownloadSubtitles        { get; private set; }
     public Dictionary<string, ISubtitlesRenderer>
                                     PluginsSubtitlesRenderers       { get; private set; }
+    internal Dictionary<string, ISubtitleTranscriber>
+                                    PluginsSubtitleTranscribers     { get; private set; }
 
     public Dictionary<string, ISearchLocalSubtitles>
                                     PluginsSearchLocalSubtitles     { get; private set; }
@@ -119,6 +121,7 @@ public class PluginHandler
         PluginsSearchOnlineSubtitles    = [];
         PluginsDownloadSubtitles        = [];
         PluginsSubtitlesRenderers       = [];
+        PluginsSubtitleTranscribers     = [];
 
         foreach (var plugin in Plugins.Values)
             LoadPluginInterfaces(plugin);
@@ -145,6 +148,7 @@ public class PluginHandler
         if (plugin is ISearchOnlineSubtitles) PluginsSearchOnlineSubtitles.Add(plugin.Name, (ISearchOnlineSubtitles)plugin);
         if (plugin is IDownloadSubtitles) PluginsDownloadSubtitles.Add(plugin.Name, (IDownloadSubtitles)plugin);
         if (plugin is ISubtitlesRenderer renderer) PluginsSubtitlesRenderers.Add(plugin.Name, renderer);
+        if (plugin is ISubtitleTranscriber transcriber) PluginsSubtitleTranscribers.Add(plugin.Name, transcriber);
     }
     #endregion
 
@@ -388,6 +392,9 @@ public class PluginHandler
     #endregion
 
     #region Subtitles
+    internal ISubtitleTranscriber GetSubtitleTranscriber()
+        => EnabledByPriority(PluginsSubtitleTranscribers.Values).FirstOrDefault();
+
     public OpenSubtitlesResults OpenSubtitles(string url)
     {
         var plugins = EnabledByPriority(PluginsOpenSubtitles.Values);

@@ -65,6 +65,7 @@ unsafe partial class Player
             sFramePrev = null;
             Renderer.SubsDispose();
         }
+        GeneratedSubtitles.Present(vFrame.Timestamp);
         Subtitles.UpdateTextCues(vFrame.Timestamp);
         Renderer.RenderRequest(vFrame);
         UpdateCurTime(vFrame.Timestamp);
@@ -137,6 +138,8 @@ unsafe partial class Player
             {
                 OnBufferingStarted();
                 AudioBuffer();
+                if (aFrame != null)
+                    GeneratedSubtitles.WaitForLiveLead(aFrame.Timestamp, () => IsPlaying && seeks.IsEmpty);
                 audioEnd = aFrame?.Timestamp ?? 0;
                 audioSpeed = aFrame?.speed ?? 1;
                 requiresBuffering = false;
@@ -152,7 +155,9 @@ unsafe partial class Player
 
             if (bufferedDuration != 0 || !AudioDecoder.Frames.IsEmpty)
                 bufferedDuration = Audio.GetBufferedDuration();
-            Subtitles.UpdateLyrics(audioEnd - (long)(bufferedDuration * audioSpeed));
+            long audioTime = audioEnd - (long)(bufferedDuration * audioSpeed);
+            GeneratedSubtitles.Present(audioTime);
+            Subtitles.UpdateLyrics(audioTime);
 
             if (AudioDecoder.Frames.IsEmpty)
             {
@@ -273,6 +278,7 @@ unsafe partial class Player
             if (Renderer.RenderPlay(vFrame, false))
                 Renderer.PresentPlay();
 
+            GeneratedSubtitles.Present(vFrame.Timestamp);
             UpdateCurTime(vFrame.Timestamp, false);
 
             vFrame = null;
@@ -303,6 +309,7 @@ unsafe partial class Player
             if (Renderer.RenderPlay(vFrame, false, uncached: true))
             {
                 Renderer.PresentPlay();
+                GeneratedSubtitles.Present(vFrame.Timestamp);
                 UpdateCurTime(vFrame.Timestamp, false);
             }
             else

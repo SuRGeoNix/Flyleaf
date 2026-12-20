@@ -187,6 +187,8 @@ unsafe partial class Player
                     break;
             }
 
+        GeneratedSubtitles.WaitForLiveLead(vFrame.Timestamp, () => IsPlaying && seeks.IsEmpty);
+
         if (!seeks.IsEmpty)
             return false;
 
@@ -477,10 +479,11 @@ unsafe partial class Player
             }
 
             // Subs | Data (just transfered for now TBR - might lose sync with video above)
-            if (Subtitles.isOpened)
+            if (Subtitles.isOpened || GeneratedSubtitles.IsSelected)
             {
                 elapsedTicks = (long)(sw.ElapsedTicks * SWFREQ_TO_TICKS);
                 long subtitleTime = startTicks + (long)(elapsedTicks * speed);
+                GeneratedSubtitles.Present(subtitleTime);
                 if (sFramePrev is { } previous && subtitleTime >= previous.Timestamp + previous.duration * 10000L)
                 {
                     Renderer.SubsClearBitmap();

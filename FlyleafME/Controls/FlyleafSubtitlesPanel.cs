@@ -73,6 +73,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         {
             player.PropertyChanged -= PlayerChanged;
             player.Subtitles.PropertyChanged -= SubtitlesChanged;
+            player.GeneratedSubtitles.PropertyChanged -= SubtitlesChanged;
             player.Video.PropertyChanged -= PlayerChanged;
             player.Audio.PropertyChanged -= PlayerChanged;
             player.OpenCompleted -= OpenChanged;
@@ -90,6 +91,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         {
             player.PropertyChanged += PlayerChanged;
             player.Subtitles.PropertyChanged += SubtitlesChanged;
+            player.GeneratedSubtitles.PropertyChanged += SubtitlesChanged;
             player.Video.PropertyChanged += PlayerChanged;
             player.Audio.PropertyChanged += PlayerChanged;
             player.OpenCompleted += OpenChanged;
@@ -102,7 +104,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     }
     void PlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(Player.Status) or nameof(Player.IsDisposed) or nameof(Video.IsOpened)) QueueRefresh();
+        if (e.PropertyName is nameof(Player.Status) or nameof(Player.IsDisposed) or nameof(Video.IsOpened) or nameof(Audio.Stream)) QueueRefresh();
     }
     void SubtitlesChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -137,15 +139,26 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         var available = player is { IsDisposed: false };
         enabled.IsEnabled = available;
         load.IsEnabled = available && (player!.Video.IsOpened || player.Audio.IsOpened);
-        track.IsEnabled = available && (player!.Subtitles.Streams.Count > 0 || player.Playlist.Selected?.ExternalSubtitlesStreams.Count > 0);
-        synchronization.IsEnabled = available && player!.Subtitles.IsOpened;
+        var generated = available ? player!.GeneratedSubtitles : null;
+        track.IsEnabled = available && (player!.Subtitles.Streams.Count > 0 || player.Playlist.Selected?.ExternalSubtitlesStreams.Count > 0
+            || generated!.IsAvailable || generated.IsExporting);
+        synchronization.IsEnabled = available && player!.Subtitles.IsOpened && generated?.IsSelected != true;
         var external = available ? player!.Playlist.Selected?.ExternalSubtitlesStream : null;
-        track.Content = available && player!.Subtitles.IsOpened
+        track.Content = generated?.IsSelected == true ? "Generated captions  ▾" : available && player!.Subtitles.IsOpened
             ? external?.Title is { Length: > 0 } title ? title + "  ▾" : $"Track {player.Subtitles.StreamIndex + 1} · {player.Subtitles.Codec}  ▾"
             : "Choose subtitle track  ▾";
-        details.Text = available && player!.Subtitles.IsOpened ? $"{player.Subtitles.Codec} · {(external == null ? "Embedded subtitles" : "External subtitles")}" :
+        details.Text = generated switch
+        {
+            { IsDownloadingModel: true } => "Downloading Whisper model…",
+            { IsExporting: true } => $"Exporting SRT · {generated.ExportProgress}%",
+            { Error: { Length: > 0 } error } => error,
+            { IsSelected: true } => "Generated from the current audio track.",
+            _ => available && player!.Subtitles.IsOpened ? $"{player.Subtitles.Codec} · {(external == null ? "Embedded subtitles" : "External subtitles")}" :
             !load.IsEnabled ? "Open a video for subtitles or an audio file for lyrics." :
-            player!.Video.IsOpened ? "Choose an available track or load a subtitle file." : "Load an LRC lyrics file.";
+            player!.Video.IsOpened ? "Choose an available track or load a subtitle file." : "Load an LRC lyrics file."
+        };
+        if (generated is { ActiveTranscriber: { } active } && (generated.IsSelected || generated.IsExporting))
+            details.Text += $"\n{active.Model} · {active.Runtime}";
         refreshDelay();
     }
 

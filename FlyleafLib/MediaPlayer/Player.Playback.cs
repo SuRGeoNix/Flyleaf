@@ -377,6 +377,8 @@ partial class Player
         if (startSeekTask)
             StartPausedSeekTask();
 
+        GeneratedSubtitles.Seek(ms * (long)TimeSpan.TicksPerMillisecond);
+
         // TBR: We consider UI here? (_CurTime loses sync)
         // BufferedDuration = 0; Can't se this as it reads the demuxer's (which we didn't seek yet..)
         Raise(nameof(CurTime));

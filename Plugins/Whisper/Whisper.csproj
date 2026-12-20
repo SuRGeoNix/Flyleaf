@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-alpha</Version>
+    <Description>Generate Flyleaf subtitles locally with Whisper</Description>
+    <PackageTags>flyleaf flyleaflib plugin subtitles whisper transcription</PackageTags>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <WhisperVersion>1.9.1</WhisperVersion>
+    <WhisperFlyleafVersion Condition="'$(WhisperFlyleafVersion)' == ''">[3.12.11,4.0.0)</WhisperFlyleafVersion>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(UseLocalFlyleaf)' == 'true'">
+    <ProjectReference Include="..\..\FlyleafLib\FlyleafLib.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalFlyleaf)' != 'true'">
+    <PackageReference Include="FlyleafLib" Version="$(WhisperFlyleafVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Whisper.net" Version="$(WhisperVersion)" />
+    <PackageReference Include="Whisper.net.Runtime" Version="$(WhisperVersion)" GeneratePathProperty="true"
+                      ExcludeAssets="build;buildTransitive;contentFiles" PrivateAssets="all" />
+    <None Include="$(PkgWhisper_net_Runtime)\build\win-x64\*.dll" Pack="true" PackagePath="tools\runtimes\win-x64"
+          CopyToOutputDirectory="PreserveNewest" TargetPath="runtimes\win-x64\%(Filename)%(Extension)" />
+    <None Update="ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="tools" />
+    <None Update="Whisper.Dependencies.targets" Pack="true"
+          PackagePath="buildTransitive\_flyleaf\$(PackageId).dependencies.targets" />
+  </ItemGroup>
+</Project>

@@ -71,6 +71,7 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
             var pluginBody = new StackPanel(); pluginBodies.Add(pluginType.Name, pluginBody); Children.Add(pluginBody);
             FlyleafSettingsSearch.Section(pluginBody, PluginTitle(pluginType.Name), () => SelectPlugin(pluginType.Name));
             var values = configured[pluginType.Name];
+            var transcriber = player.decoder.Plugins.GetValueOrDefault(pluginType.Name) as ISubtitleTranscriberSettings;
             Observe(values);
             Dictionary<string, string> defaults;
             try
@@ -108,6 +109,19 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
                     string Read() => values.GetValueOrDefault(option.Key) ?? option.Default;
                     void Write(string value) => values[option.Key] = value;
                     var info = option.Info;
+                    if (transcriber != null && option.Key == "Model")
+                    {
+                        Choice(section, info.Label, () => transcriber.SelectedModel, Write,
+                            transcriber.Models.Select(model => (model.Value, model.Label)).ToArray());
+                        continue;
+                    }
+                    if (transcriber != null && option.Key == "Language")
+                    {
+                        Choice(section, info.Label, () => transcriber.GetLanguageCode(Read()) ?? Read(), Write,
+                            () => transcriber.Languages.Select(language => (language.Value,
+                                language.Value == "auto" ? language.Label : $"{language.Label} · {language.Value}")).ToArray());
+                        continue;
+                    }
                     string? invalid = null;
                     if (info.Kind == FlyleafPluginOptionKind.Boolean && !bool.TryParse(Read(), out _)) invalid = "Stored value is not true/false.";
                     bool ValidInteger(string text) => FlyleafSettingsValues.TryInteger(text, info.Minimum, info.Maximum, out var v) && (info.MultipleOf <= 1 || v % info.MultipleOf == 0);
@@ -139,6 +153,7 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
                     if (info.Kind != FlyleafPluginOptionKind.Boolean && info.Help.Length > 0) section.Children.Add(Text(info.Help, true));
                 }
             }
+            if (transcriber != null) AddDownloads(pluginBody, transcriber);
             var extra = Group("Additional options", null, advanced);
             Options(extra, () => values.Where(p => !defaults.ContainsKey(p.Key)).ToDictionary(p => p.Key, p => p.Value),
                 v => UpdateUnknown(values, v, defaults.Keys.ToHashSet(StringComparer.Ordinal)), "Unrecognized options · name / value");
@@ -149,6 +164,60 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
         ShowSelectedPlugin();
         Refresh();
     }
+
+    void AddDownloads(StackPanel parent, ISubtitleTranscriberSettings transcriber)
+    {
+        var section = Group("Downloads", null, parent);
+        foreach (var download in transcriber.GetDownloads())
+        {
+            var button = Button("Download");
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            var status = Text("", true);
+            var right = new StackPanel { Orientation = Orientation.Horizontal };
+            status.Margin = new Thickness(0, 0, 8, 0);
+            status.VerticalAlignment = VerticalAlignment.Center;
+            right.Children.Add(status);
+            right.Children.Add(button);
+            section.Children.Add(SettingRow(download.Name, right));
+            var feedback = ValidationMessage();
+            section.Children.Add(feedback);
+            CancellationTokenSource? cancellation = null;
+
+            SubtitleTranscriberDownload? Current() => transcriber.GetDownloads().FirstOrDefault(item => item.Name == download.Name);
+            void RefreshDownload()
+            {
+                var current = Current();
+                button.Content = cancellation == null ? "Download" : "Cancel";
+                button.IsEnabled = cancellation != null || current?.Download != null;
+                status.Text = cancellation == null ? current?.Status ?? "" : "Downloading…";
+            }
+
+            button.Click += async (_, _) =>
+            {
+                if (cancellation != null)
+                {
+                    cancellation.Cancel();
+                    return;
+                }
+
+                if (Current()?.Download is not { } action) return;
+                using var working = new CancellationTokenSource();
+                cancellation = working;
+                feedback.Text = "";
+                RefreshDownload();
+                try { await action(working.Token); }
+                catch (OperationCanceledException) when (working.IsCancellationRequested) { }
+                catch (Exception ex) { feedback.Text = ex.Message; }
+                finally
+                {
+                    cancellation = null;
+                    RefreshDownload();
+                }
+            };
+            RefreshWith(RefreshDownload);
+        }
+    }
+
     static void UpdateUnknown(Utils.ObservableDictionary<string, string> values, Dictionary<string, string> replacement, HashSet<string> known)
     {
         if (replacement.Keys.Any(known.Contains)) throw new ArgumentException("Use the named editor above for a known plugin option.");

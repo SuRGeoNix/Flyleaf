@@ -161,7 +161,7 @@ public unsafe partial class AudioDecoder
             SampleBytes = av_get_bytes_per_sample(SampleFormat) * channelLayout.nb_channels;
 
             // Fixed 20ms audio frames for Screamer
-            av_buffersink_set_frame_size(abufferSinkCtx, (uint)(SampleRate / 50));
+            av_buffersink_set_frame_size(abufferSinkCtx, (uint)(SampleRate / OutputFrameRate));
 
             if (changed)
                 FormatChanged?.Invoke(this);

@@ -43,6 +43,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
     /// Player's Subtitles
     /// </summary>
     public Subtitles            Subtitles           { get; private set; }
+    public GeneratedSubtitles   GeneratedSubtitles  { get; }
 
     /// <summary>
     /// Player's Data
@@ -469,9 +470,11 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         Commands    = new(this);
 
         decoder = new(Config, PlayerId, true, this);
+        GeneratedSubtitles = new(this);
         Engine.AddPlayer(this);
 
         AudioDecoder    = decoder.AudioDecoder;
+        AudioDecoder.GeneratedSubtitles = GeneratedSubtitles;
         VideoDecoder    = decoder.VideoDecoder;
         SubtitlesDecoder= decoder.SubtitlesDecoder;
         DataDecoder     = decoder.DataDecoder;
@@ -538,6 +541,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
             IsDisposed = true;
         }
 
+        GeneratedSubtitles.Dispose();
         Audio.Dispose();
         decoder.Dispose(); // with lockActions, Deadlock with Pause (from Renderer.Dispose)
         RaiseUI(nameof(IsDisposed));
@@ -605,6 +609,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
 
                 this.status = status;
                 canPlay = false;
+                GeneratedSubtitles.ResetSource();
                 playRequestId++;
                 isVideoSwitch = false;
                 lock (seeks)

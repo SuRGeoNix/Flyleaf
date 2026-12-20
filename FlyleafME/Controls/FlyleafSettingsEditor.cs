@@ -505,6 +505,9 @@ public abstract class FlyleafSettingsEditor : StackPanel
         => Choice(parent, title, get, set, choices, null);
 
     protected void Choice<T>(StackPanel parent, string title, Func<T> get, Action<T> set, (T Value, string Label)[] choices, Button? action)
+        => Choice(parent, title, get, set, () => choices, action);
+
+    protected void Choice<T>(StackPanel parent, string title, Func<T> get, Action<T> set, Func<(T Value, string Label)[]> choices, Button? action = null)
     {
         var button = Button(""); button.HorizontalAlignment = HorizontalAlignment.Left;
         button.MinWidth = 150;
@@ -517,14 +520,21 @@ public abstract class FlyleafSettingsEditor : StackPanel
             editor = row;
         }
         parent.Children.Add(SettingRow(title, editor));
-        refreshers.Add(() => button.Content = (choices.FirstOrDefault(c => EqualityComparer<T>.Default.Equals(c.Value, get())).Label ?? get()?.ToString() ?? "") + " ▾");
+        refreshers.Add(() =>
+        {
+            var value = get();
+            button.Content = (choices().FirstOrDefault(c => EqualityComparer<T>.Default.Equals(c.Value, value)).Label ?? value?.ToString() ?? "") + " ▾";
+        });
         button.Click += (_, _) =>
         {
             var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
             menu.SetResourceReference(StyleProperty, "FlyleafME.ThemeContextMenuStyle");
-            foreach (var choice in choices)
+            var available = choices();
+            var value = get();
+            if (available.Length > 16) menu.MaxHeight = 440;
+            foreach (var choice in available)
             {
-                var item = new MenuItem { Header = choice.Label, IsCheckable = true, IsChecked = EqualityComparer<T>.Default.Equals(choice.Value, get()) };
+                var item = new MenuItem { Header = choice.Label, IsCheckable = true, IsChecked = EqualityComparer<T>.Default.Equals(choice.Value, value) };
                 item.Click += (_, _) => Run(() => set(choice.Value)); menu.Items.Add(item);
             }
             openMenu = menu; menu.IsOpen = true;

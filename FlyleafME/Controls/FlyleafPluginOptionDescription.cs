@@ -17,11 +17,24 @@ internal static class FlyleafPluginOptionDescriptions
     {
         if (plugin.Equals("YTDLP", StringComparison.OrdinalIgnoreCase) && Ytdlp.TryGetValue(key, out var known)) return known;
         if ((plugin.Equals("BitSwarm", StringComparison.OrdinalIgnoreCase) || plugin.Equals("BitSwarmPlugin", StringComparison.OrdinalIgnoreCase)) && BitSwarm.TryGetValue(key, out var torrent)) return torrent;
+        if (plugin.Equals("Whisper", StringComparison.OrdinalIgnoreCase) && Whisper.TryGetValue(key, out var speech)) return speech;
         var kind = declaredType == typeof(bool) || declaredType == null && bool.TryParse(defaultValue, out _) ? FlyleafPluginOptionKind.Boolean :
             declaredType == typeof(int) || declaredType == typeof(long) ? FlyleafPluginOptionKind.Integer : FlyleafPluginOptionKind.Text;
         if (declaredType?.IsEnum == true) return new(Label(key), Kind: FlyleafPluginOptionKind.Choice, Choices: Enum.GetNames(declaredType));
         return new(Label(key), Kind: kind);
     }
+
+    static readonly Dictionary<string, FlyleafPluginOptionDescription> Whisper = new(StringComparer.Ordinal)
+    {
+        ["Model"] = new("Model"),
+        ["ModelPath"] = new("Custom model file", Kind: FlyleafPluginOptionKind.File, Help: "Used when Custom file is selected."),
+        ["Language"] = new("Language"),
+        ["VocabularyHint"] = new("Vocabulary hint", Help: "Optional names and terms Whisper is likely to hear."),
+        ["UseGPU"] = new("Use GPU", Kind: FlyleafPluginOptionKind.Boolean, Help: "Requests GPU inference when an accelerated runtime is available."),
+        ["UseSpeechDetection"] = new("Use speech detection", Kind: FlyleafPluginOptionKind.Boolean, Help: "Enable to filter non-speech. Turning it off can help with songs."),
+        ["SpeechThreshold"] = new("Speech threshold", "Advanced", FlyleafPluginOptionKind.Integer,
+            "Lower values detect softer speech and can also admit more background noise.", "%", Minimum: 1, Maximum: 99)
+    };
 
     static readonly Dictionary<string, FlyleafPluginOptionDescription> BitSwarm = new(StringComparer.Ordinal)
     {

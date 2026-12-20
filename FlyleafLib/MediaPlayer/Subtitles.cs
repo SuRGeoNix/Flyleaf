@@ -33,7 +33,7 @@ public class Subtitles : NotifyPropertyChanged
     /// <summary>
     /// Whether the input has subtitles and it is configured
     /// </summary>
-    public bool     IsOpened        { get => isOpened;     internal set => Set(ref _IsOpened, value); }
+    public bool     IsOpened        { get => isOpened || player.GeneratedSubtitles?.IsSelected == true; internal set => Set(ref _IsOpened, value); }
     internal bool   _IsOpened, isOpened;
 
     public string   Codec           { get => codec;        internal set => Set(ref _Codec, value); }
@@ -42,10 +42,11 @@ public class Subtitles : NotifyPropertyChanged
     /// <summary>
     /// Subtitles Text (updates dynamically while playing based on the duration that it should be displayed)
     /// </summary>
-    public string SubsText => Volatile.Read(ref cueText).Text;
+    public string SubsText => player.GeneratedSubtitles?.Text ?? Volatile.Read(ref cueText).Text;
 
     /// <summary>The active word or syllable as a UTF-16 range and the subtitle text it belongs to.</summary>
-    public (string Text, int Start, int Length)? ActiveLyricSpan => Volatile.Read(ref cueText).Highlight;
+    public (string Text, int Start, int Length)? ActiveLyricSpan
+        => player.GeneratedSubtitles?.IsSelected == true ? null : Volatile.Read(ref cueText).Highlight;
 
     sealed record CueText(string Text, (int Start, int Length)? ActiveSpan)
     {
@@ -125,9 +126,16 @@ public class Subtitles : NotifyPropertyChanged
 
     void NotifyCueText()
     {
-        var cue = Volatile.Read(ref cueText);
-        Set(ref notifiedText, cue.Text, propertyName: nameof(SubsText));
-        Set(ref notifiedLyricSpan, cue.Highlight, propertyName: nameof(ActiveLyricSpan));
+        Set(ref notifiedText, SubsText, propertyName: nameof(SubsText));
+        Set(ref notifiedLyricSpan, ActiveLyricSpan, propertyName: nameof(ActiveLyricSpan));
+    }
+
+    internal void NotifyGeneratedText() => UI(NotifyCueText);
+    internal void NotifyGeneratedSelection()
+    {
+        RaiseUI(nameof(IsOpened));
+        NotifyRendererChanged();
+        NotifyGeneratedText();
     }
 
     /// <summary>
@@ -138,7 +146,7 @@ public class Subtitles : NotifyPropertyChanged
         get => player.SubtitlesDecoder.Delay;
         set
         {
-            if (!IsOpened) return;
+            if (!isOpened || player.GeneratedSubtitles.IsSelected) return;
             if (Set(ref player.SubtitlesDecoder.Delay, value))
                 player.ReSync(player.decoder.SubtitlesStream);
         }
@@ -151,7 +159,8 @@ public class Subtitles : NotifyPropertyChanged
     public void DelayRemove2()  => Delay -= player.Config.Subtitles.DelayOffset2;
 
     /// <summary>The renderer selected for the open subtitle track.</summary>
-    public SubtitlesRendererInfo SubsRenderer => player.SubtitlesDecoder?.RendererInfo;
+    public SubtitlesRendererInfo SubsRenderer => player.GeneratedSubtitles?.IsSelected == true
+        ? null : player.SubtitlesDecoder?.RendererInfo;
     internal void NotifyRendererChanged() => RaiseUI(nameof(SubsRenderer));
 
     SubtitlesRenderStyle renderStyle = SubtitlesRenderStyle.Default;
@@ -222,7 +231,8 @@ public class Subtitles : NotifyPropertyChanged
     }
     internal void Disable()
     {
-        if (!IsOpened)
+        player.GeneratedSubtitles.Stop();
+        if (!isOpened)
             return;
 
         decoder.CloseSubtitles();

@@ -43,6 +43,9 @@ public unsafe partial class Demuxer : RunThreadBase
     /// The buffered time in the queue (last packet time - first packet time)
     /// </summary>
     public long                     BufferedDuration=> CurPackets.BufferedDuration;
+    long captionBufferDuration;
+    long EffectiveBufferDuration => Math.Max(Config.BufferDuration, Interlocked.Read(ref captionBufferDuration));
+    internal void SetCaptionBufferDuration(long duration) => Interlocked.Exchange(ref captionBufferDuration, duration);
 
     public bool                     IsLive          { get; private set; }
     public bool                     IsHLSLive       { get; private set; }
@@ -1180,12 +1183,12 @@ public unsafe partial class Demuxer : RunThreadBase
         do
         {
             // Wait until not QueueFull
-            if (BufferedDuration > Config.BufferDuration || (Config.BufferPackets != 0 && CurPackets.Count > Config.BufferPackets))
+            if (BufferedDuration > EffectiveBufferDuration || (Config.BufferPackets != 0 && CurPackets.Count > Config.BufferPackets))
             {
                 lock (lockStatus)
                     if (Status == Status.Running) Status = Status.QueueFull;
 
-                while (!PauseOnQueueFull && (BufferedDuration > Config.BufferDuration || (Config.BufferPackets != 0 && CurPackets.Count > Config.BufferPackets)) && Status == Status.QueueFull)
+                while (!PauseOnQueueFull && (BufferedDuration > EffectiveBufferDuration || (Config.BufferPackets != 0 && CurPackets.Count > Config.BufferPackets)) && Status == Status.QueueFull)
                     Thread.Sleep(20);
 
                 lock (lockStatus)

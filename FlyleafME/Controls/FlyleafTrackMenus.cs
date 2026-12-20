@@ -65,6 +65,7 @@ internal static class FlyleafTrackMenus
 
     internal static void AddSubtitleTracks(ItemsControl menu, Player player, Func<bool> isCurrent, Action? opening = null)
     {
+        FlyleafGeneratedSubtitlesMenu.Add(menu, player, isCurrent);
         var source = player.Playlist.Selected;
         var embedded = player.Subtitles.Streams;
         if (embedded.Count == 0 && source is not { ExternalSubtitlesStreams.Count: > 0 }) return;
@@ -77,13 +78,13 @@ internal static class FlyleafTrackMenus
         });
         foreach (var stream in embedded)
             Add(menu, TrackLabel((stream.StreamIndex + 1).ToString(), stream.Language, stream.Title, stream.Codec),
-                player.Subtitles.IsOpened && stream.Enabled, () => player.OpenAsync(stream));
+                !player.GeneratedSubtitles.IsSelected && player.Subtitles.IsOpened && stream.Enabled, () => player.OpenAsync(stream));
 
         if (source is not { ExternalSubtitlesStreams.Count: > 0 }) return;
         var external = FlyleafMenuItems.Group(menu, "External");
         foreach (var stream in source.ExternalSubtitlesStreams)
             Add(external, TrackLabel($"Track {stream.Index + 1}", stream.Language, stream.Title, stream.Codec),
-                player.Subtitles.IsOpened && ReferenceEquals(source.ExternalSubtitlesStream, stream), () => player.OpenAsync(stream));
+                !player.GeneratedSubtitles.IsSelected && player.Subtitles.IsOpened && ReferenceEquals(source.ExternalSubtitlesStream, stream), () => player.OpenAsync(stream));
     }
 
     internal static string VideoTrackLabel(string index, long width, long height, string? codec, string? title = null, string? protocol = null)

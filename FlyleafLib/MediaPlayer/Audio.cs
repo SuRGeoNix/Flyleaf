@@ -499,6 +499,7 @@ public class Audio : NotifyPropertyChanged
         if (!IsOpened)
             return;
 
+        player.GeneratedSubtitles.ResetSource();
         decoder.CloseAudio();
         player.UpdateMainDemuxer(); // possible in Reset (consider close event)?
         if (!player.Video.IsOpened)

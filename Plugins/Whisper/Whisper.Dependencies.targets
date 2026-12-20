@@ -1,0 +1,16 @@
+<Project>
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\tools\runtimes\win-x64\*.dll"
+             Link="runtimes\win-x64\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="true"
+             Visible="false" />
+    <Content Include="$(MSBuildThisFileDirectory)..\..\tools\ThirdPartyNotices.txt"
+             Link="Plugins\Whisper\ThirdPartyNotices.txt"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="true"
+             Visible="false" />
+  </ItemGroup>
+</Project>

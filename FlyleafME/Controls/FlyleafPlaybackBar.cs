@@ -181,7 +181,8 @@ public class FlyleafPlaybackBar : Control, INotifyPropertyChanged
     public bool HasVideo => Player?.Video.IsOpened == true;
     public bool HasAudio => Player?.Audio.IsOpened == true;
     public bool CanAdjustVolume => Player is { IsDisposed: false };
-    public bool HasSubtitles => Player?.Subtitles.Streams?.Count > 0 || Player?.Subtitles.IsOpened == true;
+    public bool HasSubtitles => Player?.Subtitles.Streams?.Count > 0 || Player?.Subtitles.IsOpened == true
+        || Player?.GeneratedSubtitles.IsAvailable == true;
     public bool HasPlaylist => QueueSource != null ? QueueSource.Sources.Count > 0 : Player?.Playlist.Items?.Count > 1;
     public bool CanOpenQueue => QueueSource != null || HasPlaylist;
     public bool ShowAutoNext => QueueSource?.TotalItems >= 2;
@@ -258,6 +259,8 @@ public class FlyleafPlaybackBar : Control, INotifyPropertyChanged
     {
         get
         {
+            if (Player?.GeneratedSubtitles.IsSelected == true)
+                return "Generated captions";
             if (Player?.Subtitles.IsOpened != true)
                 return "Off";
             var stream = Player.Subtitles.Streams?.FirstOrDefault(s => s.StreamIndex == Player.Subtitles.StreamIndex);

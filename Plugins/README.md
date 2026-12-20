@@ -8,6 +8,7 @@ Official plugins for [FlyleafLib](https://github.com/SuRGeoNix/Flyleaf). Each pl
 | `SubtitlesConverter` | `FlyleafLib.Plugins.SubtitlesConverter` | Detect subtitle encodings and convert external subtitles to UTF-8 |
 | `LibAss` | `FlyleafLib.Plugins.LibAss` | Render styled SRT and ASS/SSA subtitles via libass on Windows x64 |
 | `BitSwarm` | `FlyleafLib.Plugins.BitSwarm` | Stream media directly from torrents using BitSwarm |
+| `Whisper` | `FlyleafLib.Plugins.Whisper` | Generate subtitles locally from speech and export SRT |
 
 The projects target **.NET 10 on Windows** (`net10.0-windows`, represented in the NuGet packages as `net10.0-windows7.0`). See each project for its minimum FlyleafLib version. LibAss has an additional native setup step described in its [README](LibAss/README.md).
 
@@ -42,7 +43,10 @@ Before packing, update `<Version>` in the relevant plugin `.csproj` file, and ma
 dotnet pack Plugins/OpenSubtitlesOrg/OpenSubtitlesOrg.csproj -c Release -p:UseLocalFlyleaf=false
 dotnet pack Plugins/SubtitlesConverter/SubtitlesConverter.csproj -c Release -p:UseLocalFlyleaf=false
 dotnet pack Plugins/BitSwarm/BitSwarm.csproj -c Release -p:UseLocalFlyleaf=false
+dotnet pack Plugins/Whisper/Whisper.csproj -c Release -p:UseLocalFlyleaf=false
 ```
+
+Publish **FlyleafLib 3.12.11** before publishing the first Whisper package. To pack Whisper against the local core before publishing FlyleafLib, run `dotnet pack Plugins/Whisper/Whisper.csproj -c Release`. That package declares the local FlyleafLib project version as its minimum dependency.
 
 All `.nupkg` and `.snupkg` archives go to `Plugins/bin/`, as set by `PackageOutputPath` (unless `-o` overrides it). Each `.nupkg` contains:
 
@@ -102,12 +106,23 @@ The three extra BitSwarm files are runtime assemblies from the `BitSwarm`, `APF`
 
 NuGet installs the files; it does not itself activate plugins. The host still needs to use Flyleaf's plugin-loading mechanism.
 
+### Whisper
+
+Install the current prerelease in a .NET 10 Windows x64 Flyleaf application.
+
+```powershell
+dotnet add package FlyleafLib.Plugins.Whisper --version 1.0.0-alpha
+```
+
+The package places the plugin in `Plugins/Whisper/` and the bundled CPU runtime in `runtimes/win-x64/` under the application output directory. In FlyleafME, open **Settings → Plugins → Whisper → Downloads** to download a model and optionally install Vulkan. The Vulkan download is stored in the versioned runtime folder under `%LOCALAPPDATA%\Flyleaf\Whisper`. See the [Whisper README](Whisper/README.md) for runtime requirements and usage.
+
 ## Packaging files and troubleshooting
 
 - `Directory.Build.props`: shared framework, package metadata, paths, and `UseLocalFlyleaf` default.
 - `Directory.Build.targets`: includes each project's `README.md`, the icon, shared deployment target, and (for BitSwarm) the dependency target in its NuGet package.
 - `Packaging/Plugin.targets`: copies each plugin's own DLL to its own `Plugins/<PluginName>/` folder. It derives the plugin identity from its imported target filename, avoiding MSBuild global-property collisions when multiple plugins are installed.
 - `Packaging/BitSwarm.Dependencies.targets`: redirects BitSwarm-related dependency runtime assets during build and publish.
+- `Whisper/Whisper.Dependencies.targets` stages the bundled CPU DLLs and third-party notices during build and publish.
 - `Packaging/_._`: placeholder packed under `lib/net10.0-windows7.0/`.
 
 When diagnosing installation issues, **clean the consuming application's `bin/` and `obj/`** before rebuilding/publishing: old DLLs in the output root can remain even after the targets are fixed. When testing changes to a NuGet target, increment the package version or clear that package's cached version before restore. Verify the clean output layout **and actual plugin loading**, particularly for BitSwarm's transitive dependencies.

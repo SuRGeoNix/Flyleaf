@@ -100,6 +100,9 @@ public unsafe partial class Renderer
 
     bool SubsRender(long timestamp)
     {
+        if (player?.GeneratedSubtitles?.IsSelected == true)
+            return false;
+
         lock (lockSubtitleOverlay)
         {
             Viewport videoView = Viewport;

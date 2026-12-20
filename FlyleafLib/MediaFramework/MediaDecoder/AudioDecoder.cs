@@ -1,6 +1,7 @@
 ﻿using FlyleafLib.MediaFramework.MediaStream;
 using FlyleafLib.MediaFramework.MediaFrame;
 using FlyleafLib.MediaFramework.MediaRemuxer;
+using FlyleafLib.MediaPlayer;
 
 namespace FlyleafLib.MediaFramework.MediaDecoder;
 
@@ -29,6 +30,8 @@ public unsafe partial class AudioDecoder : DecoderBase
 {
     // Runtime timestamp adjustment in ticks; also used by standalone decoder sessions.
     internal long Delay;
+    internal GeneratedSubtitles GeneratedSubtitles;
+    internal const int OutputFrameRate = 50;
 
     // Sink's Format (after Decoder + Filter)
     public AVChannelLayout  ChannelLayout       { get => channelLayout; private set { channelLayout = value; } }
@@ -130,6 +133,7 @@ public unsafe partial class AudioDecoder : DecoderBase
                 if (Disposed)
                     return;
 
+                GeneratedSubtitles?.ResetLive();
                 if (Status == Status.Ended)
                     Status = Status.Stopped;
                 else if (Status == Status.Draining)
@@ -287,6 +291,7 @@ public unsafe partial class AudioDecoder : DecoderBase
 
                         if (ret == AVERROR_EOF && filterGraph != null)
                         {
+                            GeneratedSubtitles?.DrainLive();
                             lock (lockSpeed)
                             {
                                 DrainFilters();
@@ -362,6 +367,9 @@ public unsafe partial class AudioDecoder : DecoderBase
                             resyncWithVideoRequired = false;
                     }
 
+                    if (GeneratedSubtitles?.IsSelected == true)
+                        GeneratedSubtitles.Enqueue(AudioStream, frame, (long)(frame->pts * AudioStream.Timebase) - demuxer.StartTime);
+
                     lock (lockSpeed)
                         ProcessFilters();
 
@@ -422,7 +430,7 @@ public unsafe partial class AudioDecoder : DecoderBase
         get
         {
             int limit = recordingMaxFrames;
-            return limit == -1 ? Config.Audio.MaxFrames : limit;
+            return limit == -1 ? Math.Max(Config.Audio.MaxFrames, GeneratedSubtitles?.LiveAudioFrames ?? 0) : limit;
         }
     }
 

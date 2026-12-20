@@ -82,6 +82,7 @@ unsafe partial class Player
     {
         Audio.SetDelay(0);
         Audio.Refresh();
+        GeneratedSubtitles.AudioChanged();
         canPlay     = Video.IsOpened || Audio.IsOpened;
         UpdateMainDemuxer();
         isLive      = MainDemuxer.IsLive;
@@ -113,6 +114,8 @@ unsafe partial class Player
     }
     private void Decoder_OpenSubtitlesStreamCompleted(object sender, OpenSubtitlesStreamCompletedArgs e)
     {
+        if (e?.Success == true)
+            GeneratedSubtitles.Stop();
         Subtitles.SetDelay(0);
         Subtitles.Refresh();
         UIAll();
