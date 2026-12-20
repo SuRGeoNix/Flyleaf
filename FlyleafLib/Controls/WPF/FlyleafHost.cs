@@ -139,8 +139,9 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
     RECT                curRect;
     Rect                rectDetachedDpi = Rect.Empty;
-    Rect                rectInit, rectInitLast;
-    Rect                rectIntersect, rectIntersectLast;
+    Rect                surfaceRectLast;
+    bool                ownerMirroredLast;
+    Rect                visibleRectLast;
     POINT               pMLD;
     POINT               pMM;
     RECT                rectSizeMLD;
@@ -850,7 +851,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
     // WindowChrome Issue #410: It will not properly move child windows when resized from top or left
     private void Owner_SizeChanged(object sender, SizeChangedEventArgs e)
-        => rectInitLast = rectIntersectLast = Rect.Empty;
+        => surfaceRectLast = visibleRectLast = Rect.Empty;
 
     private void Owner_DpiChanged(object sender, DpiChangedEventArgs e)
     {
@@ -858,7 +859,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         {
             Dispatcher.InvokeAsync(() =>
             {   // #692 - Dispatcher/Delay required to ensure it will catch the update
-                rectInitLast = rectIntersectLast = Rect.Empty;
+                surfaceRectLast = visibleRectLast = Rect.Empty;
                 DpiX = e.NewDpi.DpiScaleX;
                 DpiY = e.NewDpi.DpiScaleY;
                 ResizeRatio();
@@ -933,44 +934,45 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
 
         try
         {
-            rectInit = rectIntersect = new(TransformToAncestor(Owner).Transform(PointEmpty), RenderSize);
+            WINDOWINFO ownerInfo = new(null);
+            if (!GetWindowInfo(OwnerHandle, ref ownerInfo))
+                return;
 
-            FrameworkElement parent = this;
-            while ((parent = VisualTreeHelper.GetParent(parent) as FrameworkElement) != null)
+            var clientWidth = (ownerInfo.rcClient.Right - ownerInfo.rcClient.Left) / DpiX;
+            var clientHeight = (ownerInfo.rcClient.Bottom - ownerInfo.rcClient.Top) / DpiY;
+            var hostBounds = TransformToAncestor(Owner).TransformBounds(new Rect(RenderSize));
+            var visibleRect = Rect.Intersect(hostBounds, new Rect(0, 0, clientWidth, clientHeight));
+
+            // Bounds are in WPF's left-origin client coordinates, even inside RTL elements.
+            for (var parent = VisualTreeHelper.GetParent(this) as FrameworkElement;
+                parent != null && parent != Owner && !visibleRect.IsEmpty;
+                parent = VisualTreeHelper.GetParent(parent) as FrameworkElement)
             {
-                if (parent.FlowDirection == FlowDirection.RightToLeft)
-                {
-                    var location = parent.TransformToAncestor(Owner).Transform(PointEmpty);
-                    location.X  -= parent.RenderSize.Width;
-                    rectIntersect.Intersect(new(location, parent.RenderSize));
-                }
-                else
-                    rectIntersect.Intersect(new(parent.TransformToAncestor(Owner).Transform(PointEmpty), parent.RenderSize));
+                visibleRect.Intersect(parent.TransformToAncestor(Owner).TransformBounds(new Rect(parent.RenderSize)));
             }
 
-            //Log.Error($"{rectInit} | {rectIntersect}");
-            
-            if (rectInit != rectInitLast)
-            {
-                rectInitLast = rectInit;
-                SetRect(rectInit);
-            }
-            
-            if (rectIntersect != Rect.Empty)
-            {
-                rectIntersect.X -= rectInit.X;
-                rectIntersect.Y -= rectInit.Y;
+            // Win32 positions child windows from the right edge of a mirrored owner.
+            var ownerMirrored = (ownerInfo.dwExStyle & (uint)WindowStylesEx.WS_EX_LAYOUTRTL) != 0;
+            var surfaceRect = hostBounds;
+            if (ownerMirrored)
+                surfaceRect.X = clientWidth - hostBounds.Right;
 
-                if (rectIntersectLast != rectIntersect)
-                {
-                    rectIntersectLast = rectIntersect;
-                    SetVisibleRect(rectIntersect);
-                }
-            }
-            else if (rectIntersectLast != RectZero)
+            if (surfaceRect != surfaceRectLast || ownerMirrored != ownerMirroredLast)
             {
-                rectIntersectLast = RectZero;
-                SetVisibleRect(RectZero);
+                surfaceRectLast = surfaceRect;
+                ownerMirroredLast = ownerMirrored;
+                SetRect(surfaceRect);
+            }
+
+            if (visibleRect.IsEmpty || visibleRect.Width == 0 || visibleRect.Height == 0)
+                visibleRect = RectZero;
+            else
+                visibleRect.Offset(-hostBounds.X, -hostBounds.Y);
+
+            if (visibleRect != visibleRectLast)
+            {
+                visibleRectLast = visibleRect;
+                SetVisibleRect(visibleRect);
             }
         }
         catch (Exception ex)
@@ -2081,7 +2083,7 @@ public class FlyleafHost : ContentControl, IHostPlayer, IDisposable
         SetParent(SurfaceHandle, OwnerHandle);
 
         ResizeRatio();
-        rectInitLast = rectIntersectLast = Rect.Empty;
+        surfaceRectLast = visibleRectLast = Rect.Empty;
         Host_LayoutUpdated(null, null);
         Owner.Activate();
         wasFocus.Focus();
