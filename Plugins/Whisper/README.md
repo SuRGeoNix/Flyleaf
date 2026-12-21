@@ -14,7 +14,7 @@ Set the recognition language under **Subtitles → Generate subtitles → Speech
 
 For live streams, generated captions normally buffer several seconds of audio and video together so Whisper can return cues before playback reaches their timestamps. The playback buffer also allows longer speech windows for recognition. Zero-latency playback and explicit live latency limits retain the low-latency caption path.
 
-To try a local build, build this project and copy its output to `Plugins\Whisper` next to the player. Keep the CPU DLLs in `runtimes\win-x64` under that directory. The NuGet package copies the plugin and runtime to their expected locations at build and publish time.
+To try a local build, build this project and copy its output to `Plugins\Whisper` next to the player. Keep the CPU DLLs in `native\win-x64` under that directory. The NuGet package copies the plugin and runtime to their expected locations at build and publish time.
 
 ## GPU acceleration
 

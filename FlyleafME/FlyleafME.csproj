@@ -8,8 +8,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>FlyleafME</PackageId>
-    <FlyleafLibPackageVersionRange>[3.12.10,4.0.0)</FlyleafLibPackageVersionRange>
-    <Version>2.0.0-preview.11</Version>
+    <FlyleafLibPackageVersionRange>[3.12.11,4.0.0)</FlyleafLibPackageVersionRange>
+    <Version>2.0.0-preview.12</Version>
     <Authors>SuRGeoNix</Authors>
     <Copyright>SuRGeoNix © 2026</Copyright>
     <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -19,15 +19,14 @@
     <PackageTags>flyleaf flyleaflib flyleafme video audio wpf media player element control</PackageTags>
     <Description>A customizable WPF media player control powered by FlyleafLib, with built-in playback controls, a media queue, and dockable panels.</Description>
 	<PackageReleaseNotes>
-		- Improve scrubbing in the Classic and Modern playback bars and add the opt-in InterruptSeeksWhileDragging option
-		- Show chapter titles after explicit chapter jumps and clear stale playback messages on seeks, input changes, playback end, and cancellation
-		- Let the current-item title use up to half the playback viewport in windowed and fullscreen modes, with an ellipsis for longer titles
-		- Show an insertion line when reordering the queue or dropping media into it, and append when no insertion point is available
-		- Add a per-entry YTDLP bypass flag and a queue hook that lets hosts skip YTDLP for direct streams and restore plugin state after opening
-		- Remember panel visibility separately for windowed and fullscreen modes, with one fullscreen auto-hide panel per edge
-		- Add resize handles for side overlays and fullscreen edge panels, and remember widths separately by layout and window mode
-		- Keep fullscreen edge panels clear of the title and playback bars and preserve windowed bounds for floating panels
-		- Show NVIDIA VSR controls across the Video tabs when available, align video track and processor details, and hide empty capture sections
+		- Add Generate subtitles to the shared subtitle menus to download the Whisper model, toggle generated captions, change the speech language, and export SRT from seekable local media
+		- Add Translate subtitles to the shared subtitle menus to translate text tracks and generated captions during playback or export a translated text track as SRT. The language picker prioritizes preferred subtitle languages for the target
+		- Show SRT export progress and cancellation in the Subtitles panel, along with the active Whisper model and runtime
+		- Add Whisper model and language selection, vocabulary hints, speech detection settings, and downloads for recognition models, Silero, and Vulkan under Plugin settings
+		- Add M2M100 model download with progress and cancellation, and a beam width setting for translated SRT export under Plugin settings
+		- Add Smooth rolling WebVTT, minimum translated cue display time, and embedded subtitle read-ahead by input type under Subtitle settings
+		- FlyleafPlaybackBar.HasSubtitles now also reports when generated captions are available without an existing subtitle track
+		- Add a protected FlyleafSettingsEditor.Choice overload for choices that can change at runtime
 	</PackageReleaseNotes>
   </PropertyGroup>
 

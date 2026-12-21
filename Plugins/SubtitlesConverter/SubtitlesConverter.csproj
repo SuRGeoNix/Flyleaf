@@ -1,13 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Description>Detect and convert subtitle text encodings to UTF-8 for playback in FlyleafLib.</Description>
     <PackageTags>flyleaf flyleaflib plugin media subtitles charset encoding utf8 converter</PackageTags>
     <PackageReleaseNotes>
-		- Replace the bundled charset detector with UTF.Unknown
-		- Validate UTF-8 before detecting legacy encodings and correct ISO-8859-7 character mappings
-		- Save reusable UTF-8 copies in Subs while preserving subtitle formats and download filenames
-		- Handle filename collisions when switching subtitles on network shares
+		- Move UTF.Unknown.dll from the application output root to Plugins/SubtitlesConverter/ during build and publish
 	</PackageReleaseNotes>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>

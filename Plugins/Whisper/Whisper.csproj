@@ -5,7 +5,7 @@
     <PackageTags>flyleaf flyleaflib plugin subtitles whisper transcription</PackageTags>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <WhisperVersion>1.9.1</WhisperVersion>
-    <WhisperFlyleafVersion Condition="'$(WhisperFlyleafVersion)' == ''">[3.12.10,4.0.0)</WhisperFlyleafVersion>
+    <WhisperFlyleafVersion Condition="'$(WhisperFlyleafVersion)' == ''">[3.12.11,4.0.0)</WhisperFlyleafVersion>
 	<PackageReleaseNotes>first nuget release</PackageReleaseNotes>
   </PropertyGroup>
 

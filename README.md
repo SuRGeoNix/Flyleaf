@@ -37,6 +37,8 @@ Extend FlyleafLib with support for web media, torrents and subtitle services. Ea
 | **LibAss** | Render styled SRT and ASS/SSA subtitles, including embedded tracks | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.LibAss#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/LibAss) |
 | **OpenSubtitlesOrg** | Search for and download subtitles online | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.OpenSubtitlesOrg#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/OpenSubtitlesOrg) |
 | **SubtitlesConverter** | Detect and convert subtitle encodings to UTF-8 | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.SubtitlesConverter#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/SubtitlesConverter) |
+| **Whisper** | Generate captions on-device from file and live audio, and export SRT | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.Whisper#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/Whisper) |
+| **M2M100** | Translate text subtitles and generated captions offline across 100 languages | [NuGet](https://www.nuget.org/packages/FlyleafLib.Plugins.M2M100#releasenotes-body-tab) · [Source](https://github.com/SuRGeoNix/Flyleaf/tree/master/Plugins/M2M100) |
 
 ## Overview
 
@@ -118,6 +120,8 @@ Extend FlyleafLib with support for web media, torrents and subtitle services. Ea
   - Enhanced LRC exposes the active word or syllable through `Player.Subtitles.ActiveLyricSpan` for karaoke-style highlighting
 - *Styled ASS/SSA and SRT rendering <sub>LibAss plugin</sub>*
 - *Advanced Character Detection and Convert to UTF-8 <sub>SubtitlesConverter plugin</sub>*
+- *Speech-generated captions during file and live playback, with SRT export for seekable local media <sub>Whisper plugin</sub>*
+- *Offline translation during playback and translated SRT export for text subtitle tracks <sub>M2M100 plugin</sub>*
 - *Languages support <sub>System's default languages as priorities for subtitles streams</sub>*
 ### *UI Control (FlyleafHost)* <sub>*WPF / WinUI &amp; WinForms (Partially)*</sub>
 - *Attach / Detach*

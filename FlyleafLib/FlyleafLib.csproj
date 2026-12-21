@@ -8,7 +8,7 @@
 	<PackageIconUrl />
 	<RepositoryUrl></RepositoryUrl>
 	<Description>Media Player .NET Library for WinUI 3/WPF/WinForms (based on FFmpeg/DirectX)</Description>
-	<Version>3.12.10</Version>
+	<Version>3.12.11</Version>
 	<Authors>SuRGeoNix</Authors>
 	<Copyright>SuRGeoNix © 2026</Copyright>
 	<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,10 +17,14 @@
 	<IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReleaseNotes>
-		- Fix timeline drag lag during video playback with Player.SeekDuringDrag, which can display intermediate frames while scrubbing
-		- Keep the latest drag position and prioritize the final seek on release, reusing a matching seek already queued or in progress
-		- Add Player.ChapterSeekCompleted for successful explicit chapter jumps
-		- Add PluginBase.IsEnabled to control plugin selection per player at runtime while existing inputs and sessions retain their providers
+		- Player: Add GeneratedSubtitles to generate captions from the active audio track during file and live playback, choose a recognition language, download the model, and export complete SRT files from seekable local media
+		- Player.Subtitles: Add Translation to translate text tracks and generated captions during playback, select source and target languages, and export complete text tracks with media-relative timing from local files, network shares, standalone subtitle URLs, and seekable web media
+		- Plugins: Add ISubtitleTranscriber, ISubtitleTranscriberSettings, and ISubtitleTranslator with session contracts for custom providers
+		- Config.Subtitles: Add SmoothWebVttRollup to smooth rolling cues by default. TranslationMinimumDisplayMilliseconds sets the minimum remaining viewing time (500 ms by default), and TranslationReadAheadInputTypes controls embedded read-ahead for File, UNC, and Web (all enabled by default)
+		- Subtitles.SubsText now follows the selected caption mode and can return generated or translated text. With generated captions selected, IsOpened can be true without a subtitle stream, SubsRenderer returns null, and subtitle Delay changes have no effect. ActiveLyricSpan returns null while either mode is selected
+		- Both ExportSrtAsync APIs report progress and support cancellation. Subtitles.TranslatedText exposes the current translated cue
+		- Renderer.Subs: Fix dark fringes on SDR subtitle overlays by applying alpha only once
+		- FlyleafHost.Wpf: Fix surface-overlay placement under right-to-left layouts
 	</PackageReleaseNotes>
   </PropertyGroup>
 

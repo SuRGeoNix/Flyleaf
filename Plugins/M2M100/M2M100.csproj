@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <M2M100FlyleafVersion Condition="'$(M2M100FlyleafVersion)' == ''">[3.12.10,4.0.0)</M2M100FlyleafVersion>
+    <M2M100FlyleafVersion Condition="'$(M2M100FlyleafVersion)' == ''">[3.12.11,4.0.0)</M2M100FlyleafVersion>
 	<PackageReleaseNotes>first nuget release</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseLocalFlyleaf)' == 'true'">
