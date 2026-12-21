@@ -115,6 +115,16 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
     public static readonly DependencyProperty OptionsProperty = DependencyProperty.Register(nameof(Options), typeof(FlyleafSubtitleOptions), typeof(FlyleafSubtitleAppearanceEditor), new PropertyMetadata(null, OptionsChanged));
     public FlyleafSubtitleOptions? Options { get => (FlyleafSubtitleOptions?)GetValue(OptionsProperty); set => SetValue(OptionsProperty, value); }
     internal bool ShowResetButton { get; init; } = true;
+    readonly Config.SubtitlesConfig? playbackOptions;
+    internal Config.SubtitlesConfig? PlaybackOptions
+    {
+        init
+        {
+            playbackOptions = value;
+            if (value != null)
+                PropertyChangedEventManager.AddHandler(value, Changed, nameof(Config.SubtitlesConfig.SmoothWebVttRollup));
+        }
+    }
     static readonly Lazy<string[]> fonts = new(() => Fonts.SystemFontFamilies.Select(f => f.Source).Distinct().OrderBy(f => f).ToArray());
     static void OptionsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -145,6 +155,9 @@ public sealed class FlyleafSubtitleAppearanceEditor : FlyleafTextOptionsEditor
         Number("Max width (%)", () => o.MaxWidthPercentage, v => o.MaxWidthPercentage = v);
         Toggle("Keep inside video", () => o.WithinVideo, v => o.WithinVideo = v);
         Toggle("Format WebVTT captions", () => o.FormatWebVttCaptions, v => o.FormatWebVttCaptions = v);
+        if (playbackOptions is { } playback)
+            Toggle("Smooth rolling WebVTT", () => playback.SmoothWebVttRollup, v => playback.SmoothWebVttRollup = v,
+                "Shows only newly added lines in rolling captions. Applies when a subtitle track opens.");
         Children.Add(Text("For basic text and SubRip, size, outline and offset use the entered values at a playback width of 1,920 DIP. They scale in proportion to the width, within 40–200% of those values.", true));
         Children.Add(Text("Max width uses the visible video area when Keep inside video is on and the full playback view otherwise.", true));
         var preview = new FlyleafSubtitleText { Text = ">> Did you hear that?\n[door closes]", Options = o, IsWebVtt = true, Height = 125 };

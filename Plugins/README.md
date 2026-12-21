@@ -9,6 +9,7 @@ Official plugins for [FlyleafLib](https://github.com/SuRGeoNix/Flyleaf). Each pl
 | `LibAss` | `FlyleafLib.Plugins.LibAss` | Render styled SRT and ASS/SSA subtitles via libass on Windows x64 |
 | `BitSwarm` | `FlyleafLib.Plugins.BitSwarm` | Stream media directly from torrents using BitSwarm |
 | `Whisper` | `FlyleafLib.Plugins.Whisper` | Generate subtitles locally from speech and export SRT |
+| `M2M100` | `FlyleafLib.Plugins.M2M100` | Translate text subtitles locally with one multilingual model |
 
 The projects target **.NET 10 on Windows** (`net10.0-windows`, represented in the NuGet packages as `net10.0-windows7.0`). See each project for its minimum FlyleafLib version. LibAss has an additional native setup step described in its [README](LibAss/README.md).
 
@@ -58,7 +59,7 @@ buildTransitive/FlyleafLib.Plugins.<Name>.targets
 lib/net10.0-windows7.0/_._
 ```
 
-The BitSwarm package additionally includes `buildTransitive/_flyleaf/FlyleafLib.Plugins.BitSwarm.dependencies.targets`, which handles the placement of its runtime dependencies.
+Plugin-owned managed dependencies go beside the plugin DLL. Native DLLs go under the plugin's `native/` directory, with the layout required by its native loader. The shared `Packaging/PrivateDependencies.targets` routes explicitly declared NuGet dependencies for both build and publish. Keep assemblies shared with the host outside the plugin dependency list.
 
 The empty `_._` file is a **NuGet framework compatibility marker**, not a DLL. Keeping it under `lib/` declares the supported target framework without introducing a normal compile-time reference to the plugin. The plugin assembly is instead packaged under `tools/` and staged by the build target.
 

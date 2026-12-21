@@ -63,9 +63,11 @@ internal static class FlyleafTrackMenus
                 player.Audio.IsOpened && ReferenceEquals(source.ExternalAudioStream, stream), () => player.OpenAsync(stream));
     }
 
-    internal static void AddSubtitleTracks(ItemsControl menu, Player player, Func<bool> isCurrent, Action? opening = null)
+    internal static void AddSubtitleTracks(ItemsControl menu, Player player, Func<bool> isCurrent, Action? opening = null,
+        FlyleafAppearanceOptions? appearance = null)
     {
         FlyleafGeneratedSubtitlesMenu.Add(menu, player, isCurrent);
+        FlyleafTranslatedSubtitlesMenu.Add(menu, player, isCurrent, appearance);
         var source = player.Playlist.Selected;
         var embedded = player.Subtitles.Streams;
         if (embedded.Count == 0 && source is not { ExternalSubtitlesStreams.Count: > 0 }) return;

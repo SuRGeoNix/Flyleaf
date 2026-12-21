@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq;
 using System.Threading.Channels;
 
@@ -24,6 +23,7 @@ internal sealed class SubtitleTranscription(TranscriptionFileAudio.Source file, 
     long position = file == null ? NoTs : 0;
     long playBlock = -1;
     string text = "";
+    TranscriptionCue presentedCue;
     SubtitleTranscriberInfo info;
     ExportJob export;
     bool stopped;
@@ -85,30 +85,57 @@ internal sealed class SubtitleTranscription(TranscriptionFileAudio.Source file, 
             return UpdateText(Interlocked.Read(ref position));
     }
 
+    internal (long Position, TranscriptionCue Cue) Presentation
+    {
+        get { lock (presentationLock) return (position, presentedCue); }
+    }
+
+    internal IEnumerable<TranscriptionCue> UpcomingCues()
+    {
+        long now = Interlocked.Read(ref position);
+        if (live == null)
+        {
+            long block = Math.Max(0, now) / Block;
+            for (long index = Math.Max(0, block - 1); index <= block + 1; index++)
+                if (cache.TryGetValue(index, out var cues))
+                    foreach (var cue in cues)
+                        if (cue.End > now)
+                            yield return cue;
+        }
+        else
+        {
+            var snapshot = Volatile.Read(ref liveCues);
+            if (snapshot.Version == live.Version && snapshot.Continuity == live.Continuity)
+                foreach (var cue in snapshot.Cues)
+                    if (cue.End > now)
+                        yield return cue;
+        }
+    }
+
     bool UpdateText(long timestamp)
     {
-        string current;
+        TranscriptionCue cue;
         if (live == null)
         {
             long block = Math.Max(0, timestamp) / Block;
             if (Interlocked.Exchange(ref playBlock, block) != block)
                 Wake();
 
-            var cue = Find(block, timestamp);
+            cue = Find(block, timestamp);
             if (cue.Text == null)
                 cue = Find(block - 1, timestamp);
             if (cue.Text == null)
                 cue = Find(block + 1, timestamp);
-            current = cue.Text;
         }
         else
         {
             var snapshot = Volatile.Read(ref liveCues);
-            current = snapshot.Version == live.Version && snapshot.Continuity == live.Continuity
-                ? ActiveCue(snapshot.Cues, timestamp).Text : null;
+            cue = snapshot.Version == live.Version && snapshot.Continuity == live.Continuity
+                ? ActiveCue(snapshot.Cues, timestamp) : default;
         }
 
-        current ??= "";
+        presentedCue = cue;
+        string current = cue.Text ?? "";
         if (text == current)
             return false;
         Volatile.Write(ref text, current);
@@ -370,7 +397,6 @@ internal sealed class SubtitleTranscription(TranscriptionFileAudio.Source file, 
 
     async Task WriteExportAsync(ExportJob job)
     {
-        string temporary = null;
         Exception error = null;
         bool committed = false;
         try
@@ -380,38 +406,12 @@ internal sealed class SubtitleTranscription(TranscriptionFileAudio.Source file, 
             if (cues.Length == 0)
                 throw new IOException("No speech was transcribed.");
 
-            temporary = job.Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            await using (var writer = new StreamWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(false)))
-            {
-                int index = 0;
-                foreach (var cue in cues)
-                {
-                    job.Token.ThrowIfCancellationRequested();
-                    var text = cue.Text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    await writer.WriteAsync($"{++index}\r\n{SrtTime(cue.Start)} --> {SrtTime(cue.End)}\r\n{string.Join("\r\n", text)}\r\n\r\n")
-                        .ConfigureAwait(false);
-                }
-            }
-
-            job.Token.ThrowIfCancellationRequested();
-            File.Move(temporary, job.Path, true);
+            await SrtFile.WriteAsync(job.Path, cues, job.Token).ConfigureAwait(false);
             committed = true;
-            temporary = null;
         }
         catch (OperationCanceledException) when (job.Token.IsCancellationRequested) { }
         catch (Exception ex) { error = ex; }
-        finally
-        {
-            if (temporary != null)
-                try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            CompleteExport(job, error, committed);
-        }
-    }
-
-    static string SrtTime(long ticks)
-    {
-        var time = TimeSpan.FromTicks(ticks);
-        return string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00},{time.Milliseconds:000}");
+        finally { CompleteExport(job, error, committed); }
     }
 
     void CompleteExport(ExportJob job, Exception error = null, bool committed = false)

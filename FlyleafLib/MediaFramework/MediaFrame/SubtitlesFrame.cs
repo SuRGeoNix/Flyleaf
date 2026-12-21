@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.Text;
+using FlyleafLib.Plugins;
 
 namespace FlyleafLib.MediaFramework.MediaFrame;
 
@@ -11,6 +12,22 @@ public unsafe class SubtitlesFrame : FrameBase
     public List<SubStyle> subStyles;
     public AVSubtitle sub;
     internal bool SubmittedToOverlay;
+    internal string TranslationText;
+    internal SubtitlesFrame WebVttTransitionOf;
+    internal string WebVttDisplayText;
+    internal string DisplayText => WebVttDisplayText ?? text;
+    long extendedEnd = long.MinValue;
+    internal long EndTimestamp => Timestamp + duration * TimeSpan.TicksPerMillisecond;
+    internal long PresentationEnd => Math.Max(EndTimestamp, Volatile.Read(ref extendedEnd));
+    internal void ExtendPresentation(long end) => Volatile.Write(ref extendedEnd, end);
+
+    internal TranscriptionCue ToTranslationCue(long offset)
+    {
+        var source = WebVttTransitionOf ?? this;
+        return new(source.Timestamp + offset, source.PresentationEnd + offset,
+            source.WebVttDisplayText ?? source.TranslationText ?? source.text);
+    }
+
     internal int BitmapWidth, BitmapHeight;
 }
 

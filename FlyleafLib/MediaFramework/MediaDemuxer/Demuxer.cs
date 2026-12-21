@@ -44,8 +44,13 @@ public unsafe partial class Demuxer : RunThreadBase
     /// </summary>
     public long                     BufferedDuration=> CurPackets.BufferedDuration;
     long captionBufferDuration;
-    long EffectiveBufferDuration => Math.Max(Config.BufferDuration, Interlocked.Read(ref captionBufferDuration));
+    internal Func<long> SubtitleTranslationBufferDuration;
+    long EffectiveBufferDuration => Math.Max(Config.BufferDuration,
+        Math.Max(Interlocked.Read(ref captionBufferDuration), SubtitleTranslationBufferDuration?.Invoke() ?? 0));
     internal void SetCaptionBufferDuration(long duration) => Interlocked.Exchange(ref captionBufferDuration, duration);
+
+    // Keep the options that actually opened this input, including a successful URL/cookie fallback.
+    internal bool IsSeekableInput { get; private set; }
 
     public bool                     IsLive          { get; private set; }
     public bool                     IsHLSLive       { get; private set; }
@@ -268,6 +273,7 @@ public unsafe partial class Demuxer : RunThreadBase
             lock (lockFmtCtx)
             {
                 Url                 = null;
+                IsSeekableInput     = false;
                 analyzed            = false;
                 IsReversePlayback   = false;
                 curReverseStopPts   = NoTs;
@@ -556,6 +562,8 @@ public unsafe partial class Demuxer : RunThreadBase
                 return error = $"No subtitles stream found";
 
             packet = av_packet_alloc();
+            IsSeekableInput = !IsLive && Duration > 0 &&
+                (Name is "hls" or "dash" || fmtCtx->pb != null && fmtCtx->pb->seekable != 0);
             Status = Status.Stopped;
             allowReadInterrupts = Config.AllowReadInterrupts && !Config.ExcludeInterruptFmts.Contains(Name);
 

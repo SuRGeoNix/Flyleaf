@@ -1002,20 +1002,11 @@ public partial class DecoderContext
         OpenedPlugin?.OnBuffering();
 
         string error = null;
-
         Dictionary<string, string> formatOpt = null;
 
         string OpenAttempt(string url, Stream stream, string cookies)
         {
-            var options = formatOpt;
-            if (options != null && cookies != null)
-            {
-                options = new Dictionary<string, string>(options, options.Comparer);
-                if (cookies.Length == 0)
-                    options.Remove("cookies");
-                else
-                    options["cookies"] = cookies;
-            }
+            var options = WithInputCookies(formatOpt, cookies);
 
             bool isLyrics = demuxer.Type == MediaType.Subs && GetUrlExtention(url ?? "") == "lrc";
             if (isLyrics)
@@ -1048,43 +1039,7 @@ public partial class DecoderContext
         try
         {
             if (Playlist.InputType == InputType.Web)
-            {
-                // HTTP request options belong to this input, not the saved configuration.
-                var savedOptions = demuxer.Config.GetFormatOptPtr(demuxer.Type);
-                formatOpt = savedOptions == null ? [] : new(savedOptions, savedOptions.Comparer);
-
-                if (demuxerInput.FormatOpt != null)
-                    foreach (var opt in demuxerInput.FormatOpt)
-                        formatOpt[opt.Key] = opt.Value;
-
-                if (demuxerInput.Referrer != null)
-                    formatOpt["referer"] = demuxerInput.Referrer;
-
-                var headers = new StringBuilder();
-
-                // User-Agent anti-bot (make sure last in ffmpeg headers) | when using user_agent option ffmpeg will put it first so pass in headers instead
-                string userAgent = null;
-
-                if (demuxerInput.HTTPHeaders != null)
-                {
-                    foreach (var header in demuxerInput.HTTPHeaders)
-                    {
-                        if (header.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
-                            userAgent = header.Value;
-                        else
-                            headers.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
-                    }
-                }
-
-                if (string.IsNullOrEmpty(userAgent))
-                    formatOpt.TryGetValue("user_agent", out userAgent);
-
-                if (!string.IsNullOrEmpty(userAgent))
-                    headers.Append("User-Agent: ").Append(userAgent).Append("\r\n");
-
-                if (headers.Length > 0)
-                    formatOpt["headers"] = headers.ToString();
-            }
+                formatOpt = BuildWebFormatOptions(demuxer.Config, demuxer.Type, demuxerInput);
 
             // Open Demuxer Input
             if (demuxerInput.Url != null)
@@ -1107,6 +1062,58 @@ public partial class DecoderContext
         {
             OpenedPlugin?.OnBufferingCompleted();
         }
+    }
+
+    internal static Dictionary<string, string> BuildWebFormatOptions(Config.DemuxerConfig config, MediaType type, DemuxerInput input)
+    {
+        var savedOptions = config.GetFormatOptPtr(type);
+        Dictionary<string, string> formatOpt = savedOptions == null ? [] : new(savedOptions, savedOptions.Comparer);
+
+        if (input?.FormatOpt != null)
+            foreach (var opt in input.FormatOpt)
+                formatOpt[opt.Key] = opt.Value;
+
+        if (input?.Referrer != null)
+            formatOpt["referer"] = input.Referrer;
+
+        var headers = new StringBuilder();
+
+        // Preserve the resolved input's User-Agent ordering.
+        string userAgent = null;
+
+        if (input?.HTTPHeaders != null)
+        {
+            foreach (var header in input.HTTPHeaders)
+            {
+                if (header.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+                    userAgent = header.Value;
+                else
+                    headers.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
+            }
+        }
+
+        if (string.IsNullOrEmpty(userAgent))
+            formatOpt.TryGetValue("user_agent", out userAgent);
+
+        if (!string.IsNullOrEmpty(userAgent))
+            headers.Append("User-Agent: ").Append(userAgent).Append("\r\n");
+
+        if (headers.Length > 0)
+            formatOpt["headers"] = headers.ToString();
+        return formatOpt;
+    }
+
+    internal static Dictionary<string, string> WithInputCookies(Dictionary<string, string> options, string cookies)
+    {
+        if (options == null || cookies == null)
+            return options;
+
+        var attempt = new Dictionary<string, string>(options, options.Comparer);
+        if (cookies.Length == 0)
+            attempt.Remove("cookies");
+        else
+            attempt["cookies"] = cookies;
+        return attempt;
     }
     #endregion
 

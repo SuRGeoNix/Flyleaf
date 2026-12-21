@@ -808,6 +808,26 @@ public class Config : NotifyPropertyChanged
         public bool             SearchLocal         { get => _SearchLocal; set => Set(ref _SearchLocal, value); }
         bool _SearchLocal = false;
 
+        /// <summary>Shows each new line once in rolling WebVTT captions and smooths their transitions.</summary>
+        public bool SmoothWebVttRollup { get => smoothWebVttRollup; set => Set(ref smoothWebVttRollup, value); }
+        bool smoothWebVttRollup = true;
+
+        /// <summary>Minimum real viewing time required before a translated cue can appear, in milliseconds.</summary>
+        public int TranslationMinimumDisplayMilliseconds
+        {
+            get => translationMinimumDisplayMilliseconds;
+            set => Set(ref translationMinimumDisplayMilliseconds, Math.Clamp(value, 0, 5000));
+        }
+        int translationMinimumDisplayMilliseconds = 500;
+
+        /// <summary>Seekable input types eligible for an independent embedded subtitle reader.</summary>
+        public SubtitleTranslationInputTypes TranslationReadAheadInputTypes
+        {
+            get => translationReadAheadInputTypes;
+            set => Set(ref translationReadAheadInputTypes, value & SubtitleTranslationInputTypes.All);
+        }
+        SubtitleTranslationInputTypes translationReadAheadInputTypes = SubtitleTranslationInputTypes.All;
+
         /// <summary>Input types eligible for local subtitle discovery. An empty list allows all types.</summary>
         public List<InputType>  SearchLocalOnInputType
                                                     { get; set; } = [InputType.File, InputType.UNC, InputType.Torrent];

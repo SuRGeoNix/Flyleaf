@@ -188,6 +188,7 @@ unsafe partial class Player
             }
 
         GeneratedSubtitles.WaitForLiveLead(vFrame.Timestamp, () => IsPlaying && seeks.IsEmpty);
+        Subtitles.Translation.WaitForReadAhead(vFrame.Timestamp, () => IsPlaying && seeks.IsEmpty);
 
         if (!seeks.IsEmpty)
             return false;
@@ -230,7 +231,7 @@ unsafe partial class Player
                 requiresBuffering = true;
                 ResetFrameStats();
 
-                if (sFramePrev != null || Subtitles.HasTextCues)
+                if (sFramePrev != null || Subtitles.HasTextCues || Subtitles.Translation.IsSelected)
                 {
                     sFramePrev = null;
                     Renderer.SubsDispose();
@@ -484,39 +485,7 @@ unsafe partial class Player
                 elapsedTicks = (long)(sw.ElapsedTicks * SWFREQ_TO_TICKS);
                 long subtitleTime = startTicks + (long)(elapsedTicks * speed);
                 GeneratedSubtitles.Present(subtitleTime);
-                if (sFramePrev is { } previous && subtitleTime >= previous.Timestamp + previous.duration * 10000L)
-                {
-                    Renderer.SubsClearBitmap();
-                    sFramePrev = null;
-                }
-
-                // Text activation and expiration use the same clock so adjacent cues never stack.
-                long bitmapDue = subtitleTime + (long)(30 * 10000L * speed);
-                while (!isSubsSwitch && SubtitlesDecoder.Frames.TryPeek(out var nextCue)
-                    && nextCue.Timestamp <= (string.IsNullOrEmpty(nextCue.text) ? bitmapDue : subtitleTime))
-                {
-                    if (!SubtitlesDecoder.Frames.TryDequeue(out var cue))
-                        break;
-
-                    if (subtitleTime >= cue.Timestamp + cue.duration * 10000L)
-                    {
-                        SubtitlesDecoder.DisposeFrame(cue);
-                        continue;
-                    }
-
-                    if (!string.IsNullOrEmpty(cue.text))
-                        textCues.Add(cue);
-                    else if (!cue.SubmittedToOverlay)
-                    {
-                        if (cue.sub.num_rects > 0)
-                            Renderer.SubsFillRects(cue);
-                        else
-                            Renderer.SubsClearBitmap();
-                        sFramePrev = cue;
-                    }
-                }
-                Subtitles.UpdateTextCues(subtitleTime, textCues);
-                textCues.Clear();
+                PresentSubtitleCues(subtitleTime, textCues);
             }
 
             if (Data.isOpened)

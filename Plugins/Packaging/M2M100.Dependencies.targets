@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <FlyleafPrivateDependency Include="Microsoft.ML.OnnxRuntime.Managed;Microsoft.ML.Tokenizers;Google.Protobuf;System.Numerics.Tensors"
+                              PluginDirectory="Plugins\M2M100\" />
+    <FlyleafPrivateDependency Include="Microsoft.ML.OnnxRuntime" PluginDirectory="Plugins\M2M100\native\win-x64\" Native="true" />
+  </ItemGroup>
+</Project>

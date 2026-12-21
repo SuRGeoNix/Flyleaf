@@ -12,7 +12,7 @@ public unsafe partial class SubtitlesDecoder
     internal SubtitlesRendererInfo RendererInfo => Volatile.Read(ref rendererInfo);
 
     // Preload nearby events so libass can lay out simultaneous cues, including while paused.
-    int MaxQueuedFrames => HasOverlayRenderer ? Math.Max(Config.Subtitles.MaxFrames, 32) : Config.Subtitles.MaxFrames;
+    int MaxQueuedFrames => Math.Max(Config.Subtitles.MaxFrames, HasOverlayRenderer ? 32 : SmoothWebVttRollup ? 2 : 1);
 
     readonly object lockSubtitleRenderer = new();
     ISubtitlesRenderSession subtitleRenderer;
@@ -139,17 +139,17 @@ public unsafe partial class SubtitlesDecoder
         }
     }
 
-    internal bool TryDecodeForRenderer(AVPacket* packet)
+    internal bool TryDecodeForSeek(AVPacket* packet, bool translate, long timestamp)
     {
-        if (!HasOverlayRenderer)
+        if (!HasOverlayRenderer && !translate)
             return false;
 
         lock (lockCodecCtx)
         {
-            if (Disposed || !HasOverlayRenderer)
+            if (Disposed || (!HasOverlayRenderer && !translate))
                 return false;
 
-            DecodePacket(packet, queueRendererCue: false, out _);
+            DecodePacket(packet, queueRendererCue: translate, out _, translate ? timestamp : -1);
             return true;
         }
     }

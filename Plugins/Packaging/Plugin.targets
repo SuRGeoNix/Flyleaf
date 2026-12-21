@@ -12,4 +12,6 @@
   <!-- Package-specific runtime dependencies, when the package provides them. -->
   <Import Project="$(MSBuildThisFileDirectory)_flyleaf\$(MSBuildThisFileName).dependencies.targets"
           Condition="Exists('$(MSBuildThisFileDirectory)_flyleaf\$(MSBuildThisFileName).dependencies.targets')" />
+  <Import Project="$(MSBuildThisFileDirectory)_flyleaf\PrivateDependencies.targets"
+          Condition="Exists('$(MSBuildThisFileDirectory)_flyleaf\PrivateDependencies.targets')" />
 </Project>

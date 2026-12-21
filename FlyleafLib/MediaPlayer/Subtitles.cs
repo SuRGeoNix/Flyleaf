@@ -42,11 +42,14 @@ public class Subtitles : NotifyPropertyChanged
     /// <summary>
     /// Subtitles Text (updates dynamically while playing based on the duration that it should be displayed)
     /// </summary>
-    public string SubsText => player.GeneratedSubtitles?.Text ?? Volatile.Read(ref cueText).Text;
+    public string SubsText => Translation.GetDisplayText() ?? player.GeneratedSubtitles?.Text ?? Volatile.Read(ref cueText).Text;
+
+    public TranslatedSubtitles Translation { get; }
+    public string TranslatedText => Translation.GetText();
 
     /// <summary>The active word or syllable as a UTF-16 range and the subtitle text it belongs to.</summary>
     public (string Text, int Start, int Length)? ActiveLyricSpan
-        => player.GeneratedSubtitles?.IsSelected == true ? null : Volatile.Read(ref cueText).Highlight;
+        => player.GeneratedSubtitles?.IsSelected == true || Translation.IsSelected ? null : Volatile.Read(ref cueText).Highlight;
 
     sealed record CueText(string Text, (int Start, int Length)? ActiveSpan)
     {
@@ -55,6 +58,7 @@ public class Subtitles : NotifyPropertyChanged
 
     CueText cueText = new("", null);
     string notifiedText = "";
+    string notifiedTranslation;
     (string Text, int Start, int Length)? notifiedLyricSpan;
 
     readonly List<SubtitlesFrame> activeTextCues = [];
@@ -65,7 +69,8 @@ public class Subtitles : NotifyPropertyChanged
         lock (activeTextCues)
         {
             activeTextCues.Clear();
-            SetCueText("");
+            Translation.Flush(generated: false);
+            SetCueText("", refresh: Translation.IsSelected);
         }
     }
 
@@ -83,20 +88,20 @@ public class Subtitles : NotifyPropertyChanged
             for (int i = activeTextCues.Count - 1; i >= 0; i--)
             {
                 var cue = activeTextCues[i];
-                if (timestamp < cue.Timestamp + cue.duration * 10000L) continue;
+                if (timestamp < cue.PresentationEnd) continue;
                 activeTextCues.RemoveAt(i);
                 expired = true;
             }
             bool started = newCues is { Count: > 0 };
             if (started)
                 activeTextCues.AddRange(newCues);
-            if (expired || started)
-                SetCueText(activeTextCues.Count switch
-                {
-                    0 => "",
-                    1 => activeTextCues[0].text,
-                    _ => string.Join("\n", activeTextCues.Select(frame => frame.text))
-                });
+            bool changed = expired || started;
+            if (changed)
+            {
+                SetCueText(string.Join("\n", activeTextCues.Select(frame => frame.DisplayText).Where(text => !string.IsNullOrEmpty(text))));
+            }
+            if (Translation.Present(timestamp, changed ? activeTextCues : null))
+                UI(NotifyCueText);
         }
     }
 
@@ -107,17 +112,19 @@ public class Subtitles : NotifyPropertyChanged
 
         lock (activeTextCues)
         {
-            if (!isOpened || !Enabled || !player.SubtitlesDecoder.TryGetLyricText(timestamp, out var text, out var span))
+            if (!isOpened || !Enabled || !player.SubtitlesDecoder.TryGetLyricText(timestamp, out var text, out var span, out var cue))
                 return false;
 
+            if (Translation.PresentLyrics(timestamp, cue))
+                UI(NotifyCueText);
             SetCueText(text, span);
             return true;
         }
     }
 
-    void SetCueText(string text, (int Start, int Length)? activeSpan = null)
+    void SetCueText(string text, (int Start, int Length)? activeSpan = null, bool refresh = false)
     {
-        if (cueText.Text == text && cueText.ActiveSpan == activeSpan)
+        if (!refresh && cueText.Text == text && cueText.ActiveSpan == activeSpan)
             return;
 
         Volatile.Write(ref cueText, new(text, activeSpan));
@@ -127,12 +134,41 @@ public class Subtitles : NotifyPropertyChanged
     void NotifyCueText()
     {
         Set(ref notifiedText, SubsText, propertyName: nameof(SubsText));
+        Set(ref notifiedTranslation, TranslatedText, propertyName: nameof(TranslatedText));
         Set(ref notifiedLyricSpan, ActiveLyricSpan, propertyName: nameof(ActiveLyricSpan));
     }
 
-    internal void NotifyGeneratedText() => UI(NotifyCueText);
+    internal void QueueActiveTranslations()
+    {
+        if (!Translation.IsSelected) return;
+        if (player.GeneratedSubtitles.IsSelected)
+            player.GeneratedSubtitles.PresentTranslation();
+        else if (player.SubtitlesDecoder.HasLyrics)
+            UpdateLyrics(player.CurTime);
+        else
+            lock (activeTextCues)
+            {
+                foreach (var frame in activeTextCues)
+                    Translation.Decoded(frame);
+                Translation.Present(player.CurTime, activeTextCues);
+            }
+    }
+
+    internal void NotifyTranslatedText() => UI(() =>
+    {
+        if (player.IsDisposed) return;
+        NotifyCueText();
+        if (!player.IsPlaying && player.SubtitlesDecoder.HasOverlayRenderer)
+            player.Renderer?.RenderRequest();
+    });
+
+    internal void NotifyGeneratedText()
+    {
+        UI(NotifyCueText);
+    }
     internal void NotifyGeneratedSelection()
     {
+        Translation.SourceChanged();
         RaiseUI(nameof(IsOpened));
         NotifyRendererChanged();
         NotifyGeneratedText();
@@ -185,6 +221,7 @@ public class Subtitles : NotifyPropertyChanged
     public Subtitles(Player player)
     {
         this.player = player;
+        Translation = new(player);
 
         uiAction = () =>
         {
@@ -196,6 +233,7 @@ public class Subtitles : NotifyPropertyChanged
     }
     internal void Reset()
     {
+        Translation.Stop();
         streamIndex = -1;
         codec       = null;
         isOpened    = false;
@@ -208,6 +246,7 @@ public class Subtitles : NotifyPropertyChanged
     internal void Refresh()
     {
         if (decoder.SubtitlesStream == null) { Reset(); return; }
+        Translation.SourceChanged();
 
         streamIndex = decoder.SubtitlesStream.StreamIndex;
         codec       = decoder.SubtitlesStream.Codec;

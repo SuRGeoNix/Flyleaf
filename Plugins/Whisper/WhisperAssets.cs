@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using global::Whisper.net.Ggml;
-using global::Whisper.net.LibraryLoader;
 
 namespace FlyleafLib.Plugins.Whisper;
 
@@ -18,26 +17,18 @@ internal sealed class WhisperAssets(string directory)
     const int VulkanPackageSize = 36867136;
     const string VulkanPackageHash = "25FBEA771D8AAFFC4588A1D6AA1345A7BBC74912A8ADA895D1695BBACFC1135A";
     static readonly string[] VulkanFiles =
-        ["whisper.dll", "ggml-whisper.dll", "ggml-base-whisper.dll", "ggml-cpu-whisper.dll", "ggml-vulkan-whisper.dll"];
+        ["ggml-base-whisper.dll", "ggml-cpu-whisper.dll", "ggml-vulkan-whisper.dll", "ggml-whisper.dll", "whisper.dll"];
     static readonly HttpClient Http = new();
     readonly SemaphoreSlim downloadLock = new(1, 1);
 
     internal string VadPath => Path.Combine(directory, "ggml-silero.bin");
     string VulkanRoot => Path.Combine(directory, $"whisper.net-{VulkanVersion}");
     static string VulkanFolder(string root) => Path.Combine(root, "runtimes", "vulkan", "win-x64");
-    string LibrarySearchPath => Path.Combine(VulkanRoot, "Whisper.net.dll");
     internal bool IsDownloadedVulkanAvailable
         => VulkanFiles.All(file => File.Exists(Path.Combine(VulkanFolder(VulkanRoot), file)));
 
     internal void ConfigureRuntime()
-    {
-        bool hasVulkan = IsDownloadedVulkanAvailable;
-        if (hasVulkan)
-            RuntimeOptions.LibraryPath = LibrarySearchPath;
-        RuntimeOptions.RuntimeLibraryOrder = hasVulkan
-            ? [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx]
-            : [RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx];
-    }
+        => WhisperNativeRuntime.Configure(IsDownloadedVulkanAvailable ? VulkanFolder(VulkanRoot) : null, VulkanFiles);
 
     internal string ModelPath(string model) => model switch
     {

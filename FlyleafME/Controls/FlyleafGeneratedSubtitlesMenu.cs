@@ -1,8 +1,6 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using FlyleafLib.MediaPlayer;
-using Microsoft.Win32;
 
 namespace Flyleaf.Controls.WPF;
 
@@ -34,40 +32,44 @@ internal static class FlyleafGeneratedSubtitlesMenu
             if (subtitles.CanExport && !subtitles.IsExporting)
                 AddItem("Export SRT…", async () =>
                 {
-                    var dialog = new SaveFileDialog
-                    {
-                        Title = "Export generated subtitles",
-                        Filter = "SubRip subtitles|*.srt",
-                        DefaultExt = ".srt",
-                        FileName = Path.GetFileNameWithoutExtension(audio?.Demuxer.Url) + ".generated.srt"
-                    };
-                    using (FlyleafPopupActivity.Hold(player))
-                        if (dialog.ShowDialog() != true || !Current()) return;
-                    await subtitles.ExportSrtAsync(dialog.FileName);
+                    var path = FlyleafSubtitleExportDialog.ChoosePath(player, menu, "Export generated subtitles", ".generated");
+                    if (path != null && Current())
+                        await subtitles.ExportSrtAsync(path);
                 });
         }
 
+        if (subtitles.RecognitionLanguages is { Count: > 0 } languages)
+        {
+            var language = FlyleafMenuItems.Group(group, "Speech language");
+            string currentLanguage = subtitles.RecognitionLanguage;
+            foreach (var choice in languages)
+                AddItem(choice.Label, () =>
+                {
+                    subtitles.SetRecognitionLanguage(choice.Value);
+                    return Task.CompletedTask;
+                }, choice.Value == currentLanguage, language);
+        }
+
         if (subtitles.IsExporting)
-            AddItem($"Cancel SRT export ({subtitles.ExportProgress}%)", () =>
+            FlyleafSubtitleExportDialog.AddCancel(group, "Cancel SRT export", subtitles, () =>
             {
-                subtitles.CancelExport();
-                return Task.CompletedTask;
+                if (!player.IsDisposed && isCurrent()) subtitles.CancelExport();
             });
         if (subtitles.Error is { Length: > 0 } error)
             AddItem(error);
 
-        void AddItem(string label, Func<Task>? action = null, bool selected = false)
+        void AddItem(string label, Func<Task>? action = null, bool selected = false, ItemsControl? parent = null)
         {
             var item = new MenuItem { Header = label, IsEnabled = action != null, IsChecked = selected };
             item.SetResourceReference(FrameworkElement.StyleProperty, "FlyleafME.ThemeMenuItemStyle");
             item.Click += async (_, _) =>
             {
-                if (!Current() || action == null) return;
+                if (action == null || !Current()) return;
                 try { await action(); }
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { MessageBox.Show(ex.Message, "Generated subtitles", MessageBoxButton.OK, MessageBoxImage.Error); }
             };
-            group.Items.Add(item);
+            (parent ?? group).Items.Add(item);
         }
     }
 }

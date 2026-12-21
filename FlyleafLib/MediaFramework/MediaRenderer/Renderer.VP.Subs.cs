@@ -108,7 +108,7 @@ public unsafe partial class Renderer
             Viewport videoView = Viewport;
             Viewport pluginView = videoView;
             IReadOnlyList<SubtitlesOverlayRect> overlay = null;
-            if (player?.SubtitlesDecoder is { HasOverlayRenderer: true } decoder)
+            if (player?.SubtitlesDecoder is { HasOverlayRenderer: true } decoder && !player.Subtitles.Translation.IsSelected)
             {
                 var style = player.Subtitles.RenderStyle;
                 if (decoder.SubtitlesStream?.CodecID == AVCodecID.Subrip)

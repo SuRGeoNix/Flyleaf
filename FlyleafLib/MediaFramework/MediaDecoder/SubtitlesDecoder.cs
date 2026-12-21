@@ -1,3 +1,6 @@
+using System.Buffers.Text;
+using System.Linq;
+
 using FlyleafLib.MediaFramework.MediaStream;
 using FlyleafLib.MediaFramework.MediaFrame;
 
@@ -8,6 +11,25 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
     // Runtime timestamp adjustment in ticks; also used by standalone decoder sessions.
     internal long Delay;
     bool bitmapOutput;
+    internal Action<SubtitlesFrame> TranslationCueDecoded;
+    internal Func<long> TranslationDecodeThrough;
+    long lastTextTimestamp = NoTs;
+    internal bool? PlaybackWebVttRollup { get; init; }
+    internal bool SmoothWebVttRollup { get; private set; }
+    SubtitlesFrame previousTextCue;
+    SubtitlesFrame rollupTransition;
+    bool wordTimedWebVtt;
+
+    bool IsQueueFull
+    {
+        get
+        {
+            int count = Frames.Count;
+            if (count < MaxQueuedFrames) return false;
+            long through = TranslationDecodeThrough?.Invoke() ?? NoTs;
+            return through == NoTs || count >= 128 || lastTextTimestamp >= through;
+        }
+    }
 
     public SubtitlesStream  SubtitlesStream     => (SubtitlesStream) Stream;
 
@@ -18,6 +40,7 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
 
     protected override unsafe bool Setup()
     {
+        SmoothWebVttRollup = Stream.CodecID == AVCodecID.Webvtt && (PlaybackWebVttRollup ?? Config.Subtitles.SmoothWebVttRollup);
         AVCodec* codec = string.IsNullOrEmpty(Config.Subtitles._Codec) ? avcodec_find_decoder(Stream.CodecID) : avcodec_find_decoder_by_name(Config.Subtitles._Codec);
         if (codec == null)
         {
@@ -78,6 +101,10 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
 
     protected override void DisposeInternal()
     {
+        lastTextTimestamp = NoTs;
+        previousTextCue = null;
+        rollupTransition = null;
+        wordTimedWebVtt = false;
         Volatile.Write(ref lyrics, null);
         DisposeFrames();
         bitmapOutput = false;
@@ -96,6 +123,9 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
             //else if (Status == Status.Draining) Status = Status.Stopping;
 
             DisposeFrames();
+            lastTextTimestamp = NoTs;
+            previousTextCue = null;
+            rollupTransition = null;
             avcodec_flush_buffers(codecCtx);
             ResetSubtitleRenderer();
         }
@@ -115,12 +145,12 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
         do
         {
             // Wait until Queue not Full or Stopped
-            if (Frames.Count >= MaxQueuedFrames)
+            if (IsQueueFull)
             {
                 lock (lockStatus)
                     if (Status == Status.Running) Status = Status.QueueFull;
 
-                while (Frames.Count >= MaxQueuedFrames && Status == Status.QueueFull) Thread.Sleep(20);
+                while (IsQueueFull && Status == Status.QueueFull) Thread.Sleep(20);
 
                 lock (lockStatus)
                 {
@@ -203,7 +233,7 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
         } while (Status == Status.Running);
     }
 
-    int DecodePacket(AVPacket* packet, bool queueRendererCue, out bool submitted)
+    int DecodePacket(AVPacket* packet, bool queueRendererCue, out bool submitted, long seekTimestamp = -1)
     {
         submitted = false;
         int gotFrame = 0;
@@ -257,6 +287,7 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
             }
 
             List<string> lines = null;
+            List<string> overlayLines = null;
             int textOffset = 0;
             for (int i = 0; i < frame.sub.num_rects; i++)
             {
@@ -270,6 +301,12 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
                 if (isAss && AddRendererCue(cue, start, frame.duration))
                 {
                     frame.SubmittedToOverlay = submitted = true;
+                    if (TranslationCueDecoded != null)
+                    {
+                        string plain = ParseSubtitles.SSAtoSubStyles(cue, out _);
+                        if (!string.IsNullOrWhiteSpace(plain))
+                            (overlayLines ??= []).Add(plain);
+                    }
                     continue;
                 }
 
@@ -296,7 +333,25 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
             }
 
             frame.text = lines != null ? string.Join("\n", lines) : frame.text ?? "";
+            if (overlayLines != null)
+            {
+                if (frame.text.Length != 0)
+                    overlayLines.Add(frame.text);
+                frame.TranslationText = string.Join("\n", overlayLines);
+            }
             DisposeFrame(frame);
+            if (SmoothWebVttRollup)
+            {
+                if (!wordTimedWebVtt)
+                    wordTimedWebVtt = HasWebVttWordTiming(new ReadOnlySpan<byte>(packet->data, packet->size));
+                ApplyWebVttRollup(frame);
+            }
+            // Preroll establishes rolling-caption context. Queue only cues that reach an accurate seek target.
+            if (seekTimestamp != -1 && frame.ToTranslationCue(0).End <= seekTimestamp)
+                return ret;
+
+            lastTextTimestamp = frame.Timestamp;
+            TranslationCueDecoded?.Invoke(frame);
             if (frame.text.Length > 0 || (frame.SubmittedToOverlay && queueRendererCue))
             {
                 Frames.Enqueue(frame);
@@ -311,6 +366,68 @@ public unsafe partial class SubtitlesDecoder : DecoderBase
             if (!queued)
                 DisposeFrame(frame);
         }
+    }
+
+    static bool HasWebVttWordTiming(ReadOnlySpan<byte> payload)
+    {
+        int end = payload.IndexOf("><c>"u8);
+        if (end < 0) return false;
+        int start = payload[..end].LastIndexOf((byte)'<');
+        if (start < 0) return false;
+        var timestamp = payload[(start + 1)..end];
+        return Utf8Parser.TryParse(timestamp, out TimeSpan _, out int consumed) && consumed == timestamp.Length;
+    }
+
+    void ApplyWebVttRollup(SubtitlesFrame cue)
+    {
+        if (cue.duration == 0)
+            return;
+
+        string text = cue.TranslationText ?? cue.text;
+        if (wordTimedWebVtt && previousTextCue is { } previous && IsWebVttTransition(previous, cue, text))
+        {
+            previous.ExtendPresentation(cue.EndTimestamp);
+            cue.WebVttTransitionOf = previous;
+            rollupTransition = cue;
+            return;
+        }
+
+        if (rollupTransition is { } transition && transition.EndTimestamp == cue.Timestamp)
+        {
+            // The short bridge identifies exactly which line the next full cue carries over.
+            // Keep the decoded cue intact and record the text used by playback and translation.
+            ReadOnlySpan<char> content = text.AsSpan().TrimStart();
+            int newline = content.IndexOf('\n');
+            if (newline >= 0 && content[..newline].TrimEnd().SequenceEqual((transition.TranslationText ?? transition.text).AsSpan().Trim()))
+            {
+                var added = content[(newline + 1)..].Trim();
+                if (!added.IsEmpty)
+                    cue.WebVttDisplayText = added.ToString();
+            }
+        }
+        rollupTransition = null;
+        previousTextCue = cue;
+    }
+
+    static bool IsWebVttTransition(SubtitlesFrame previous, SubtitlesFrame cue, string text)
+    {
+        if (previous.PresentationEnd != cue.Timestamp || cue.duration > 50 || string.IsNullOrWhiteSpace(text))
+            return false;
+
+        string line = text.Trim();
+        string previousText = previous.TranslationText ?? previous.text;
+        return !line.Contains('\n') && !string.IsNullOrWhiteSpace(previousText) &&
+            previousText.Split('\n', StringSplitOptions.TrimEntries).Contains(line);
+    }
+
+    // Used by the independent embedded subtitle reader. Its decoder always uses plain text.
+    internal bool TryReadTextCue(AVPacket* packet, out SubtitlesFrame frame)
+    {
+        DecodePacket(packet, queueRendererCue: false, out _);
+        if (!Frames.TryDequeue(out frame))
+            return false;
+        DisposeFrame(frame);
+        return !string.IsNullOrWhiteSpace(frame.text);
     }
 
     public static void DisposeFrame(SubtitlesFrame frame)

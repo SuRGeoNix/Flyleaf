@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <FlyleafPrivateDependency Include="UTF.Unknown" PluginDirectory="Plugins\SubtitlesConverter\" />
+  </ItemGroup>
+</Project>

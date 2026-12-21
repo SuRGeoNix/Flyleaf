@@ -1012,7 +1012,7 @@ public class FlyleafPlaybackBar : Control, INotifyPropertyChanged
         var menu = NewMenu(subtitlesButton);
         AddItem(menu, "Enabled", () => Player.Subtitles.Toggle(), Player.Subtitles.Enabled);
         var target = Player;
-        FlyleafTrackMenus.AddSubtitleTracks(menu, target, () => ReferenceEquals(Player, target));
+        FlyleafTrackMenus.AddSubtitleTracks(menu, target, () => ReferenceEquals(Player, target), appearance: MediaElement?.UIConfig.Appearance);
         AddPanelItem(menu, "subtitles", "Open subtitles panel…");
         menu.IsOpen = true;
     }

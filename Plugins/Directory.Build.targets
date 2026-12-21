@@ -7,8 +7,12 @@
       Pack="true"
       PackagePath="buildTransitive\$(PackageId).targets"
       Visible="false" />
-    <None Include="$(MSBuildThisFileDirectory)Packaging\BitSwarm.Dependencies.targets"
-          Condition="'$(MSBuildProjectName)' == 'BitSwarm'"
+    <None Include="$(MSBuildThisFileDirectory)Packaging\PrivateDependencies.targets"
+          Pack="true"
+          PackagePath="buildTransitive\_flyleaf\PrivateDependencies.targets"
+          Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)Packaging\$(MSBuildProjectName).Dependencies.targets"
+          Condition="Exists('$(MSBuildThisFileDirectory)Packaging\$(MSBuildProjectName).Dependencies.targets')"
           Pack="true"
           PackagePath="buildTransitive\_flyleaf\$(PackageId).dependencies.targets"
           Visible="false" />

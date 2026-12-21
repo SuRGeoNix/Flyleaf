@@ -38,6 +38,16 @@ public enum InputType
     Web,
     Unknown
 }
+
+[Flags]
+public enum SubtitleTranslationInputTypes
+{
+    None = 0,
+    File = 1,
+    UNC = 2,
+    Web = 4,
+    All = File | UNC | Web
+}
 public enum HDRtoSDRMethod // Must match pixel shader
 {
     None,

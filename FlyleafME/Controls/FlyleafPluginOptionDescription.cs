@@ -18,6 +18,10 @@ internal static class FlyleafPluginOptionDescriptions
         if (plugin.Equals("YTDLP", StringComparison.OrdinalIgnoreCase) && Ytdlp.TryGetValue(key, out var known)) return known;
         if ((plugin.Equals("BitSwarm", StringComparison.OrdinalIgnoreCase) || plugin.Equals("BitSwarmPlugin", StringComparison.OrdinalIgnoreCase)) && BitSwarm.TryGetValue(key, out var torrent)) return torrent;
         if (plugin.Equals("Whisper", StringComparison.OrdinalIgnoreCase) && Whisper.TryGetValue(key, out var speech)) return speech;
+        if (plugin.Equals("M2M100", StringComparison.OrdinalIgnoreCase) && key == "ExportBeamWidth")
+            return new("Beam width", "Export", FlyleafPluginOptionKind.Integer,
+                "Number of candidate translations to consider when exporting SRT. Use 1 for the same decoding as playback. Higher values take longer.",
+                Minimum: 1, Maximum: 6);
         var kind = declaredType == typeof(bool) || declaredType == null && bool.TryParse(defaultValue, out _) ? FlyleafPluginOptionKind.Boolean :
             declaredType == typeof(int) || declaredType == typeof(long) ? FlyleafPluginOptionKind.Integer : FlyleafPluginOptionKind.Text;
         if (declaredType?.IsEnum == true) return new(Label(key), Kind: FlyleafPluginOptionKind.Choice, Choices: Enum.GetNames(declaredType));
@@ -28,7 +32,7 @@ internal static class FlyleafPluginOptionDescriptions
     {
         ["Model"] = new("Model"),
         ["ModelPath"] = new("Custom model file", Kind: FlyleafPluginOptionKind.File, Help: "Used when Custom file is selected."),
-        ["Language"] = new("Language"),
+        ["Language"] = new("Speech language"),
         ["VocabularyHint"] = new("Vocabulary hint", Help: "Optional names and terms Whisper is likely to hear."),
         ["UseGPU"] = new("Use GPU", Kind: FlyleafPluginOptionKind.Boolean, Help: "Requests GPU inference when an accelerated runtime is available."),
         ["UseSpeechDetection"] = new("Use speech detection", Kind: FlyleafPluginOptionKind.Boolean, Help: "Enable to filter non-speech. Turning it off can help with songs."),

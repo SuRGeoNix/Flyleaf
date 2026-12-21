@@ -12,9 +12,10 @@ internal sealed unsafe class TranscriptionFileAudio : IDisposable
     internal sealed record Source(string Url, Config.DemuxerConfig Config,
         int StreamIndex, long Duration, MediaType DemuxerType, string Decoder, IReadOnlyDictionary<string, string> CodecOptions, int MaxDecodeErrors);
 
-    internal static string GetLocalUrl(Demuxer demuxer)
+    internal static string GetLocalUrl(Demuxer demuxer, bool allowUnknownDuration = false)
     {
-        if (demuxer is not { Disposed: false, IsLive: false, Duration: > 0, Url: { Length: > 0 } url } ||
+        if (demuxer is not { Disposed: false, Url: { Length: > 0 } url } ||
+            (!allowUnknownDuration && (demuxer.IsLive || demuxer.Duration <= 0)) ||
             demuxer.CustomIOContext.stream != null)
             return null;
 

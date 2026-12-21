@@ -21,6 +21,8 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     readonly CheckBox enabled = new() { Content = "Enable subtitles" };
     readonly Button track = Button("Choose subtitle track  ▾");
     readonly Button load = Button("Load subtitle file…");
+    readonly Button cancelGeneratedExport = Button("Cancel SRT export");
+    readonly Button cancelTranslatedExport = Button("Cancel translated SRT export");
     readonly TextBlock details = Text("Open a video for subtitles or an audio file for lyrics.", true);
     readonly TextBlock feedback = Text("", true);
     readonly Border synchronization;
@@ -35,7 +37,11 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         enabled.SetResourceReference(StyleProperty, "FlyleafME.CheckBoxStyle");
         load.Margin = new Thickness(0, 10, 0, 0);
         Children.Add(enabled);
-        Children.Add(Section("Track", track, details, load, feedback));
+        cancelGeneratedExport.Margin = cancelTranslatedExport.Margin = new Thickness(0, 6, 0, 0);
+        cancelGeneratedExport.Visibility = cancelTranslatedExport.Visibility = Visibility.Collapsed;
+        Children.Add(Section("Track", track, details, cancelGeneratedExport, cancelTranslatedExport, load, feedback));
+        cancelGeneratedExport.Click += (_, _) => player?.GeneratedSubtitles.CancelExport();
+        cancelTranslatedExport.Click += (_, _) => player?.Subtitles.Translation.CancelExport();
         (synchronization, refreshDelay) = DelaySection("subtitle", () => player?.Subtitles.Delay ?? 0,
             ticks => { if (player != null) player.Subtitles.Delay = ticks; },
             () => player?.Subtitles.DelayRemove(), () => player?.Subtitles.DelayAdd());
@@ -73,6 +79,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         {
             player.PropertyChanged -= PlayerChanged;
             player.Subtitles.PropertyChanged -= SubtitlesChanged;
+            player.Subtitles.Translation.PropertyChanged -= TranslationChanged;
             player.GeneratedSubtitles.PropertyChanged -= SubtitlesChanged;
             player.Video.PropertyChanged -= PlayerChanged;
             player.Audio.PropertyChanged -= PlayerChanged;
@@ -91,6 +98,7 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         {
             player.PropertyChanged += PlayerChanged;
             player.Subtitles.PropertyChanged += SubtitlesChanged;
+            player.Subtitles.Translation.PropertyChanged += TranslationChanged;
             player.GeneratedSubtitles.PropertyChanged += SubtitlesChanged;
             player.Video.PropertyChanged += PlayerChanged;
             player.Audio.PropertyChanged += PlayerChanged;
@@ -109,6 +117,11 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
     void SubtitlesChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(Subtitles.SubsText) or nameof(Subtitles.ActiveLyricSpan))) QueueRefresh();
+    }
+    void TranslationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TranslatedSubtitles.IsExporting) or nameof(TranslatedSubtitles.ExportProgress))
+            QueueRefresh();
     }
     void OpenChanged(object? sender, object e)
     {
@@ -140,8 +153,11 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         enabled.IsEnabled = available;
         load.IsEnabled = available && (player!.Video.IsOpened || player.Audio.IsOpened);
         var generated = available ? player!.GeneratedSubtitles : null;
+        var translation = available ? player!.Subtitles.Translation : null;
+        cancelGeneratedExport.Visibility = generated?.IsExporting == true ? Visibility.Visible : Visibility.Collapsed;
+        cancelTranslatedExport.Visibility = translation?.IsExporting == true ? Visibility.Visible : Visibility.Collapsed;
         track.IsEnabled = available && (player!.Subtitles.Streams.Count > 0 || player.Playlist.Selected?.ExternalSubtitlesStreams.Count > 0
-            || generated!.IsAvailable || generated.IsExporting);
+            || generated!.IsAvailable || generated.IsExporting || translation!.IsExporting);
         synchronization.IsEnabled = available && player!.Subtitles.IsOpened && generated?.IsSelected != true;
         var external = available ? player!.Playlist.Selected?.ExternalSubtitlesStream : null;
         track.Content = generated?.IsSelected == true ? "Generated captions  ▾" : available && player!.Subtitles.IsOpened
@@ -159,6 +175,10 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         };
         if (generated is { ActiveTranscriber: { } active } && (generated.IsSelected || generated.IsExporting))
             details.Text += $"\n{active.Model} · {active.Runtime}";
+        if (translation is { IsExporting: true })
+            details.Text += translation.ExportProgress >= 0
+                ? $"\nExporting translated SRT · {translation.ExportProgress}%"
+                : "\nExporting translated SRT…";
         refreshDelay();
     }
 
@@ -172,7 +192,8 @@ public sealed class FlyleafSubtitlesPanel : StackPanel
         IDisposable? hold = null;
         menu.Opened += (_, _) => hold = FlyleafPopupActivity.Hold(target);
         menu.Closed += (_, _) => { hold?.Dispose(); hold = null; };
-        FlyleafTrackMenus.AddSubtitleTracks(menu, target, () => ReferenceEquals(player, target), () => feedback.Text = "Opening subtitles…");
+        FlyleafTrackMenus.AddSubtitleTracks(menu, target, () => ReferenceEquals(player, target),
+            () => feedback.Text = "Opening subtitles…", Context?.UIConfig?.Appearance);
         if (menu.Items.Count > 0) menu.IsOpen = true;
     }
     void LoadFile()

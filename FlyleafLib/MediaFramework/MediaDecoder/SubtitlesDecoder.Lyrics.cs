@@ -133,10 +133,12 @@ public unsafe partial class SubtitlesDecoder
         return new(timestamp, display.ToString().TrimEnd(), segments.OrderBy(segment => segment.Timestamp).ToArray());
     }
 
-    internal bool TryGetLyricText(long timestamp, out string text, out (int Start, int Length)? activeSpan)
+    internal bool TryGetLyricText(long timestamp, out string text, out (int Start, int Length)? activeSpan,
+        out FlyleafLib.Plugins.TranscriptionCue translationCue)
     {
         text = "";
         activeSpan = null;
+        translationCue = default;
         var cues = Volatile.Read(ref lyrics);
         if (cues == null)
             return false;
@@ -150,6 +152,7 @@ public unsafe partial class SubtitlesDecoder
 
         var cue = cues[index];
         text = cue.Text;
+        translationCue = new(cue.Timestamp, index + 1 < cues.Length ? cues[index + 1].Timestamp : long.MaxValue, text);
         if (cue.Segments is { } segments)
         {
             for (int i = segments.Length - 1; i >= 0; i--)

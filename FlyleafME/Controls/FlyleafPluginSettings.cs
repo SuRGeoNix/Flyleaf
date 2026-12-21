@@ -56,7 +56,10 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
         pluginMenu = null; pluginBodies.Clear();
         if (player == null) return;
         var configured = player.Config.Plugins;
-        var installed = Engine.Plugins.Types.Values.Where(t => configured.TryGetValue(t.Name, out var options) && options.Count > 0).OrderBy(t => t.Name).ToArray();
+        var instances = player.decoder.Plugins;
+        var installed = Engine.Plugins.Types.Values.Where(t =>
+            instances.GetValueOrDefault(t.Name) is ISubtitleTranslator ||
+            configured.TryGetValue(t.Name, out var options) && options.Count > 0).OrderBy(t => t.Name).ToArray();
         if (installed.Length == 0)
         {
             Children.Add(Text("No configurable external plugins were loaded. Plugins are discovered at application startup; restart after installing or updating a plugin.", true));
@@ -70,8 +73,16 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
         {
             var pluginBody = new StackPanel(); pluginBodies.Add(pluginType.Name, pluginBody); Children.Add(pluginBody);
             FlyleafSettingsSearch.Section(pluginBody, PluginTitle(pluginType.Name), () => SelectPlugin(pluginType.Name));
-            var values = configured[pluginType.Name];
-            var transcriber = player.decoder.Plugins.GetValueOrDefault(pluginType.Name) as ISubtitleTranscriberSettings;
+            pluginBody.Children.Add(Text($"Version {pluginType.Version}", true));
+            var instanceForPlayer = instances.GetValueOrDefault(pluginType.Name);
+            if (instanceForPlayer is ISubtitleTranslator translator)
+            {
+                var downloads = Group("Downloads", null, pluginBody);
+                downloads.Children.Add(new FlyleafTranslationModelDownload(player.Subtitles.Translation, translator));
+            }
+            if (!configured.TryGetValue(pluginType.Name, out var values) || values.Count == 0) continue;
+
+            var transcriber = instanceForPlayer as ISubtitleTranscriberSettings;
             Observe(values);
             Dictionary<string, string> defaults;
             try
@@ -87,7 +98,6 @@ public sealed class FlyleafPluginSettings : FlyleafSettingsEditor
                 continue;
             }
             var pluginTitle = PluginTitle(pluginType.Name);
-            pluginBody.Children.Add(Text($"Version {pluginType.Version}", true));
             var declared = pluginType.Type.GetNestedTypes(BindingFlags.Public)
                 .Where(t => t.Name.EndsWith("Options", StringComparison.Ordinal))
                 .SelectMany(t => t.GetProperties(BindingFlags.Instance | BindingFlags.Public))

@@ -1,0 +1,22 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Description>Translate Flyleaf subtitles offline with M2M100</Description>
+    <PackageTags>flyleaf flyleaflib subtitles translation m2m100</PackageTags>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <M2M100FlyleafVersion Condition="'$(M2M100FlyleafVersion)' == ''">[3.12.10,4.0.0)</M2M100FlyleafVersion>
+	<PackageReleaseNotes>first nuget release</PackageReleaseNotes>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseLocalFlyleaf)' == 'true'">
+    <ProjectReference Include="..\..\FlyleafLib\FlyleafLib.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalFlyleaf)' != 'true'">
+    <PackageReference Include="FlyleafLib" Version="$(M2M100FlyleafVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" Version="2.0.1" />
+  </ItemGroup>
+</Project>

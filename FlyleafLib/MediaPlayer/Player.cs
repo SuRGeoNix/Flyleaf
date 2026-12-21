@@ -481,6 +481,12 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         AudioDemuxer    = decoder.AudioDemuxer;
         VideoDemuxer    = decoder.VideoDemuxer;
         SubtitlesDemuxer= decoder.SubtitlesDemuxer;
+        if (decoder.PluginsSubtitleTranslators.Count != 0)
+        {
+            SubtitlesDecoder.TranslationCueDecoded = Subtitles.Translation.Decoded;
+            SubtitlesDecoder.TranslationDecodeThrough = Subtitles.Translation.ExternalDecodeThrough;
+            SubtitlesDemuxer.SubtitleTranslationBufferDuration = Subtitles.Translation.ExternalBufferDuration;
+        }
         DataDemuxer     = decoder.DataDemuxer;
         Playlist        = decoder.Playlist;
 
@@ -542,6 +548,8 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         }
 
         GeneratedSubtitles.Dispose();
+        Subtitles.Translation.CancelExport();
+        Subtitles.Translation.Stop();
         Audio.Dispose();
         decoder.Dispose(); // with lockActions, Deadlock with Pause (from Renderer.Dispose)
         RaiseUI(nameof(IsDisposed));

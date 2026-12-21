@@ -1,0 +1,45 @@
+<Project>
+  <Target Name="_FlyleafRouteBuildDependencies"
+          AfterTargets="ResolveLockFileCopyLocalFiles"
+          Condition="'$(DesignTimeBuild)' != 'true' and '@(FlyleafPrivateDependency)' != ''">
+    <JoinItems Left="@(ReferenceCopyLocalPaths)" LeftKey="NuGetPackageId" LeftMetadata="*"
+               Right="@(FlyleafPrivateDependency)" RightKey="Identity" RightMetadata="PluginDirectory;Native" ItemSpecToUse="Left">
+      <Output TaskParameter="JoinResult" ItemName="_FlyleafBuildReferences" />
+    </JoinItems>
+    <JoinItems Left="@(_ResolvedCopyLocalBuildAssets)" LeftKey="NuGetPackageId" LeftMetadata="*"
+               Right="@(FlyleafPrivateDependency)" RightKey="Identity" RightMetadata="PluginDirectory;Native" ItemSpecToUse="Left">
+      <Output TaskParameter="JoinResult" ItemName="_FlyleafBuildAssets" />
+    </JoinItems>
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(_FlyleafBuildReferences)" />
+      <_ResolvedCopyLocalBuildAssets Remove="@(_FlyleafBuildAssets)" />
+      <ReferenceCopyLocalPaths Include="@(_FlyleafBuildReferences)"
+          Condition="'%(_FlyleafBuildReferences.Native)' != 'true' or ('%(_FlyleafBuildReferences.Extension)' == '.dll' and $([System.String]::Copy('%(_FlyleafBuildReferences.Identity)').Replace('\', '/').Contains('/runtimes/win-x64/native/')))">
+        <DestinationSubDirectory>%(_FlyleafBuildReferences.PluginDirectory)</DestinationSubDirectory>
+        <DestinationSubPath>%(_FlyleafBuildReferences.PluginDirectory)%(_FlyleafBuildReferences.Filename)%(_FlyleafBuildReferences.Extension)</DestinationSubPath>
+      </ReferenceCopyLocalPaths>
+      <_ResolvedCopyLocalBuildAssets Include="@(_FlyleafBuildAssets)"
+          Condition="'%(_FlyleafBuildAssets.Native)' != 'true' or ('%(_FlyleafBuildAssets.Extension)' == '.dll' and $([System.String]::Copy('%(_FlyleafBuildAssets.Identity)').Replace('\', '/').Contains('/runtimes/win-x64/native/')))">
+        <DestinationSubDirectory>%(_FlyleafBuildAssets.PluginDirectory)</DestinationSubDirectory>
+        <DestinationSubPath>%(_FlyleafBuildAssets.PluginDirectory)%(_FlyleafBuildAssets.Filename)%(_FlyleafBuildAssets.Extension)</DestinationSubPath>
+      </_ResolvedCopyLocalBuildAssets>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_FlyleafRoutePublishDependencies"
+          AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="_ComputeFilesToBundle"
+          Condition="'@(FlyleafPrivateDependency)' != ''">
+    <JoinItems Left="@(ResolvedFileToPublish)" LeftKey="NuGetPackageId" LeftMetadata="*"
+               Right="@(FlyleafPrivateDependency)" RightKey="Identity" RightMetadata="PluginDirectory;Native" ItemSpecToUse="Left">
+      <Output TaskParameter="JoinResult" ItemName="_FlyleafPublishAssets" />
+    </JoinItems>
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(_FlyleafPublishAssets)" />
+      <ResolvedFileToPublish Include="@(_FlyleafPublishAssets)"
+          Condition="'%(_FlyleafPublishAssets.Native)' != 'true' or ('%(_FlyleafPublishAssets.Extension)' == '.dll' and $([System.String]::Copy('%(_FlyleafPublishAssets.Identity)').Replace('\', '/').Contains('/runtimes/win-x64/native/')))">
+        <RelativePath>%(_FlyleafPublishAssets.PluginDirectory)%(_FlyleafPublishAssets.Filename)%(_FlyleafPublishAssets.Extension)</RelativePath>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

@@ -352,6 +352,8 @@ partial class Player
         Monitor.Pulse(seeks);
     }
 
+    internal bool HasQueuedSeek => !seeks.IsEmpty;
+
     private void Seek(int ms, bool forward, bool accurate, SeekMode mode = SeekMode.Default, Demuxer.Chapter chapter = null)
     {
         bool startSeekTask;
@@ -361,6 +363,7 @@ partial class Player
                 return;
 
             _CurTime = curTime = ms * (long)10000;
+            Subtitles.Translation.OnSeekRequested();
             var version = Interlocked.Increment(ref seekRequestVersion);
             bool showDragFrame = mode == SeekMode.Drag && Video.IsOpened && !ReversePlayback;
             latestSeekRequest = new SeekData(ms, forward, accurate, version, OpenCancellationVersion, showDragFrame, chapter);
@@ -426,7 +429,7 @@ partial class Player
                     UI(() => Status = status);
                 }
 
-                if (sFramePrev != null || Subtitles.HasTextCues)
+                if (sFramePrev != null || Subtitles.HasTextCues || Subtitles.Translation.IsSelected)
                 {
                     sFramePrev = null;
                     Renderer.SubsDispose();

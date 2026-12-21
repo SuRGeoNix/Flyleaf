@@ -13,8 +13,12 @@ public sealed class FlyleafSubtitlesSettings : FlyleafSettingsEditor
         BeginPage("Subtitles");
         if (config is not Config.SubtitlesConfig c) return;
         Config Defaults() => FlyleafSettingsReset.GetDefaults(this);
-        var appearance = new FlyleafSubtitleAppearanceEditor { ShowResetButton = false };
-        var textAppearance = Group("Text appearance", appearance.Reset);
+        var appearance = new FlyleafSubtitleAppearanceEditor { ShowResetButton = false, PlaybackOptions = c };
+        var textAppearance = Group("Text appearance", () =>
+        {
+            appearance.Reset();
+            c.SmoothWebVttRollup = Defaults().Subtitles.SmoothWebVttRollup;
+        });
         appearance.SetBinding(FlyleafSubtitleAppearanceEditor.OptionsProperty, new System.Windows.Data.Binding("Context.UIConfig.Subtitles") { Source = this });
         textAppearance.Children.Add(appearance);
         var languages = Group("Preferred languages", () => c.Languages = Defaults().Subtitles.Languages.ToList());
@@ -33,6 +37,24 @@ public sealed class FlyleafSubtitlesSettings : FlyleafSettingsEditor
         Toggle(search, "Search online subtitles", "Enabling can immediately search for the current video through installed plugins. Provider availability and credentials belong to Plugins.", () => c.SearchOnline, v => c.SearchOnline = v);
         InputTypes(search, "Online search input types", () => c.SearchOnlineOnInputType, v => c.SearchOnlineOnInputType = v);
         search.Children.Add(Text("Choose All types or restrict the input types. Disable the corresponding search switch to prevent searching; at least one type remains selected in a restricted list.", true));
+        if (player?.Subtitles.Translation.IsAvailable == true)
+        {
+            var translation = Group("Translation", () =>
+            {
+                var defaults = Defaults().Subtitles;
+                c.TranslationMinimumDisplayMilliseconds = defaults.TranslationMinimumDisplayMilliseconds;
+                c.TranslationReadAheadInputTypes = defaults.TranslationReadAheadInputTypes;
+            });
+            Integer(translation, "Minimum translated cue display time", "ms", () => c.TranslationMinimumDisplayMilliseconds,
+                v => c.TranslationMinimumDisplayMilliseconds = v, 0, 5000);
+            CheckChoices(translation, "Embedded subtitle read-ahead",
+                "Applies the next time translation starts. Web read-ahead uses a second connection for seekable video.",
+                (SubtitleTranslationInputTypes type) => c.TranslationReadAheadInputTypes.HasFlag(type),
+                (type, enabled) => c.TranslationReadAheadInputTypes = enabled
+                    ? c.TranslationReadAheadInputTypes | type : c.TranslationReadAheadInputTypes & ~type,
+                (SubtitleTranslationInputTypes.File, "Local file"), (SubtitleTranslationInputTypes.UNC, "UNC"),
+                (SubtitleTranslationInputTypes.Web, "Web video on demand"));
+        }
         var synchronization = Group("Synchronization steps", () => { var defaults = Defaults().Subtitles; c.DelayOffset = defaults.DelayOffset; c.DelayOffset2 = defaults.DelayOffset2; });
         DelayStep(synchronization, "Delay step", () => c.DelayOffset, v => c.DelayOffset = v);
         DelayStep(synchronization, "Delay step 2", () => c.DelayOffset2, v => c.DelayOffset2 = v);

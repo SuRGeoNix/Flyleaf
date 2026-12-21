@@ -10,10 +10,12 @@ Speech detection runs when enabled and the Silero model is available. The advanc
 
 **Export SRT** is available for seekable local files. It reuses captions already generated for the current audio track and fills the remaining sections in the background. Live inputs use the selected playback audio and display captions as speech recognition finishes. The Subtitles panel shows the model and runtime during generated captions and export.
 
+Set the recognition language under **Subtitles → Generate subtitles → Speech language** or in **Settings → Plugins → Whisper**. The context menu applies the selected language to active generated captions and saves it for future captions and exports.
+
 For live streams, generated captions normally buffer several seconds of audio and video together so Whisper can return cues before playback reaches their timestamps. The playback buffer also allows longer speech windows for recognition. Zero-latency playback and explicit live latency limits retain the low-latency caption path.
 
 To try a local build, build this project and copy its output to `Plugins\Whisper` next to the player. Keep the CPU DLLs in `runtimes\win-x64` under that directory. The NuGet package copies the plugin and runtime to their expected locations at build and publish time.
 
 ## GPU acceleration
 
-Vulkan accelerates Whisper on compatible NVIDIA, AMD, and Intel Windows x64 drivers. Install it from **Settings → Plugins → Whisper → Downloads**. It uses the same model files for live captions and SRT export. **Use GPU** defaults to enabled and requests offload through the installed Vulkan runtime. The plugin ships with the CPU runtime for immediate use. Restart Flyleaf after downloading Vulkan if Whisper already loaded the CPU runtime.
+Vulkan accelerates Whisper on compatible NVIDIA, AMD, and Intel Windows x64 drivers. Install it from **Settings → Plugins → Whisper → Downloads**. It uses the same model files for live captions and SRT export. **Use GPU** defaults to enabled and requests offload through the installed Vulkan runtime. The plugin ships its CPU runtime under `Plugins/Whisper/native/win-x64`. Restart Flyleaf after downloading Vulkan if Whisper already loaded the CPU runtime.

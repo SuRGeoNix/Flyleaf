@@ -35,6 +35,31 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
     public int ExportProgress => Volatile.Read(ref exportProgress);
     public string Error => Volatile.Read(ref error);
     public SubtitleTranscriberInfo ActiveTranscriber => session?.Info ?? Volatile.Read(ref exporting)?.Info;
+    public IReadOnlyList<SubtitleTranscriberChoice> RecognitionLanguages
+        => Provider is ISubtitleTranscriberSettings provider &&
+            player.Config.Plugins.TryGetValue(provider.Name, out var options) && options.ContainsKey("Language")
+            ? provider.Languages : [];
+
+    public string RecognitionLanguage => Provider is ISubtitleTranscriberSettings provider &&
+        player.Config.Plugins.TryGetValue(provider.Name, out var options) && options.TryGetValue("Language", out string language)
+        ? provider.GetLanguageCode(language) : null;
+
+    /// <summary>Changes the speech recognition language and refreshes selected captions.</summary>
+    public void SetRecognitionLanguage(string language)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(language);
+        if (Provider is not ISubtitleTranscriberSettings provider ||
+            !player.Config.Plugins.TryGetValue(provider.Name, out var options) || !options.ContainsKey("Language"))
+            throw new InvalidOperationException("The subtitle transcriber has no language setting.");
+        string code = provider.GetLanguageCode(language) ??
+            throw new ArgumentException("Choose a supported speech recognition language.", nameof(language));
+        if (code == RecognitionLanguage)
+            return;
+        options["Language"] = code;
+        if (IsSelected && IsModelAvailable)
+            Start();
+        RaiseUI(nameof(RecognitionLanguage));
+    }
 
     internal int LiveAudioFrames => session is { Selected: true, Live.Buffered: true }
         ? (int)(LiveBuffer * AudioDecoder.OutputFrameRate / TimeSpan.TicksPerSecond) : 0;
@@ -105,9 +130,7 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
     /// <summary>Writes a complete UTF-8 SubRip file, reusing cues already generated for this track.</summary>
     public async Task ExportSrtAsync(string path, IProgress<double> progress = null, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (!string.Equals(Path.GetExtension(path), ".srt", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Choose a filename with an .srt extension.", nameof(path));
+        path = SrtFile.GetDestination(path);
         cancellationToken.ThrowIfCancellationRequested();
         Task work;
         SubtitleTranscription current;
@@ -120,7 +143,7 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
 
             current = GetSession(keepSelection: true);
             Interlocked.Exchange(ref exportProgress, 0);
-            work = current.ExportAsync(Path.GetFullPath(path), new ExportReporter(this, progress), cancellationToken);
+            work = current.ExportAsync(path, new ExportReporter(this, progress), cancellationToken);
             exporting = current;
         }
         RaiseUI(nameof(IsExporting));
@@ -198,14 +221,38 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
     internal void Present(long timestamp)
     {
         var current = session;
-        if (current?.Selected == true && current.Present(timestamp - player.Audio.Delay))
+        if (current?.Selected != true)
+            return;
+        bool textChanged = current.Present(timestamp - player.Audio.Delay);
+        bool translationChanged = PresentTranslation(current);
+        if (textChanged || translationChanged)
             player.Subtitles.NotifyGeneratedText();
+    }
+
+    internal void PresentTranslation()
+    {
+        if (session is { Selected: true } current && PresentTranslation(current))
+            player.Subtitles.NotifyTranslatedText();
+    }
+
+    bool PresentTranslation(SubtitleTranscription current)
+    {
+        var translation = player.Subtitles.Translation;
+        if (!translation.IsSelected)
+            return false;
+        var (position, cue) = current.Presentation;
+        return translation.PresentGenerated(position, cue);
     }
 
     internal void Seek(long timestamp)
     {
+        player.Subtitles.Translation.Flush(generated: true);
         if (session?.Live == null)
+        {
             Present(timestamp);
+            player.Subtitles.QueueActiveTranslations();
+            QueueUpcomingTranslations();
+        }
     }
 
     internal unsafe void Enqueue(AudioStream stream, AVFrame* frame, long timestamp)
@@ -258,6 +305,8 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
     internal void ResetLive()
     {
         var current = session;
+        if (current is { Selected: true, Live: not null })
+            player.Subtitles.Translation.Flush(generated: true);
         if (current?.ResetLive() == true && current.Selected)
             player.Subtitles.NotifyGeneratedText();
     }
@@ -306,8 +355,24 @@ public sealed class GeneratedSubtitles : NotifyPropertyChanged
             return;
 
         RefreshTranscriber();
-        if (ReferenceEquals(source, session) && source.Selected && !player.IsPlaying && source.Refresh())
-            player.Subtitles.NotifyGeneratedText();
+        if (ReferenceEquals(source, session) && source.Selected)
+        {
+            QueueUpcomingTranslations();
+            if (!player.IsPlaying)
+            {
+                bool changed = source.Refresh();
+                if (PresentTranslation(source) || changed)
+                    player.Subtitles.NotifyGeneratedText();
+            }
+        }
+    }
+
+    internal void QueueUpcomingTranslations()
+    {
+        var translation = player.Subtitles.Translation;
+        if (translation.IsSelected && session is { Selected: true } current)
+            foreach (var cue in current.UpcomingCues())
+                translation.PrefetchGenerated(cue);
     }
 
     void RefreshTranscriber()

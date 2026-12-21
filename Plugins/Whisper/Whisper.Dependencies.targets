@@ -1,7 +1,8 @@
 <Project>
   <ItemGroup>
-    <Content Include="$(MSBuildThisFileDirectory)..\..\tools\runtimes\win-x64\*.dll"
-             Link="runtimes\win-x64\%(Filename)%(Extension)"
+    <FlyleafPrivateDependency Include="Whisper.net;Microsoft.Extensions.AI.Abstractions" PluginDirectory="Plugins\Whisper\" />
+    <Content Include="$(MSBuildThisFileDirectory)..\..\tools\native\win-x64\*.dll"
+             Link="Plugins\Whisper\native\win-x64\%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest"
              ExcludeFromSingleFile="true"

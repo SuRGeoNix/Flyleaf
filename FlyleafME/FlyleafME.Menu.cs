@@ -263,7 +263,7 @@ public partial class FlyleafME
         var subtitles = Group(menu, "Subtitles");
         Add(subtitles, "Enabled", Current() ? () => RunMenuAction(target!, p => p.Subtitles.Toggle()) : null, target?.Subtitles.Enabled == true);
         Add(subtitles, "Reset delay", target?.Subtitles.IsOpened == true ? () => RunMenuAction(target, p => p.Subtitles.Delay = 0) : null);
-        if (Current()) FlyleafTrackMenus.AddSubtitleTracks(subtitles, target!, Current);
+        if (Current()) FlyleafTrackMenus.AddSubtitleTracks(subtitles, target!, Current, appearance: UIConfig.Appearance);
         PanelLink(subtitles, "subtitles");
 
         var information = Group(menu, "Media information");

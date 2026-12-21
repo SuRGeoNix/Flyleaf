@@ -353,6 +353,12 @@ public unsafe partial class DecoderContext : PluginHandler
         if (ms == -1)
             ms = GetCurTimeMs();
 
+        bool translationReadAhead = player?.Subtitles.Translation.ExternalBufferDuration() > 0;
+        if (translationReadAhead)
+        {
+            ms = Math.Max(0, ms - 5000);
+            forward = false;
+        }
         long seekTimestamp = CalcSeekTimestamp(SubtitlesDemuxer, ms, ref forward);
 
         lock (SubtitlesDecoder.lockActions)
@@ -372,7 +378,7 @@ public unsafe partial class DecoderContext : PluginHandler
                 SubtitlesDemuxer.Start();
                 SubtitlesDecoder.Start();
             }
-            else if (!Interrupt && SubtitlesDecoder.HasOverlayRenderer && ret >= 0)
+            else if (!Interrupt && (SubtitlesDecoder.HasOverlayRenderer || translationReadAhead) && ret >= 0)
             {
                 SubtitlesDemuxer.PauseOnQueueFull = true;
                 SubtitlesDemuxer.Start();
@@ -723,7 +729,8 @@ public unsafe partial class DecoderContext : PluginHandler
                     continue;
 
                 case AVMediaType.Subtitle:
-                    if (SubtitlesDecoder.OnVideoDemuxer && SubtitlesDecoder.TryDecodeForRenderer(packet))
+                    if (SubtitlesDecoder.OnVideoDemuxer && SubtitlesDecoder.TryDecodeForSeek(packet,
+                        player is { GeneratedSubtitles.IsSelected: false, Subtitles.Translation.IsSelected: true }, timestamp))
                         continue;
 
                     if (timestamp == -1 || (long)(packet->pts * SubtitlesStream.Timebase) - VideoDemuxer.StartTime + (VideoStream.FrameDuration / 2) > timestamp)
