@@ -22,7 +22,7 @@ public class FFmpegEngine
         } catch (Exception e)
         {
             Engine.Log.Error($"Loading FFmpeg libraries '{Engine.Config.FFmpegPath}' failed\r\n{e.Message}\r\n{e.StackTrace}");
-            throw new Exception($"Loading FFmpeg libraries '{Engine.Config.FFmpegPath}' failed");
+            throw new Exception($"Loading FFmpeg libraries '{Engine.Config.FFmpegPath}' failed", e);
         }
     }
 
